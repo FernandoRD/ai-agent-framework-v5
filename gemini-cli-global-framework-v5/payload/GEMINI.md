@@ -96,14 +96,14 @@ weight, divide by 4, and sum the results:
 Route each bounded unit of work independently. In Gemini CLI and Google Antigravity,
 work is routed across capability tiers:
 
-- 0-34: Flash tier (`flash-explorer`, `flash-worker`; `gemini-2.5-flash`) for discovery, mechanical tasks, narrow low-risk changes, and routine publication.
-- 35-69: Pro tier (`pro-worker`, `pro-reviewer`; `gemini-2.5-pro`) for normal implementation, debugging, multi-file changes, and independent review.
-- 70-100: Pro tier for high-risk work (`pro-specialist`, `pro-risk-reviewer`, `pro-critical`; `gemini-2.5-pro`). The package pins the same Pro model for the last two bands; the band selects the agent role, not a different model.
+- 0-34: Hydrogen tier (`hydrogen-explorer`, `hydrogen-worker`; `gemini-4-hydrogen`) for discovery, mechanical tasks, narrow low-risk changes, and routine publication.
+- 35-69: Neon tier (`neon-worker`, `neon-reviewer`; `gemini-4-neon`) for normal implementation, debugging, multi-file changes, and independent review.
+- 70-100: Carbon tier for high-risk work (`carbon-specialist`, `carbon-risk-reviewer`, `carbon-critical`; `gemini-4-carbon`).
 
 ### Other providers (not verified)
 
-This package pins only Gemini models (`gemini-2.5-pro`, `gemini-2.5-flash`). Using other providers in Antigravity, `inherit` model inheritance, and programmatic cross-model delegation are unverified and not supported by the Gemini CLI documentation consulted; do not rely on them.
-- **Mandatory Flash delegation**: When the active parent session is Flash (`gemini-2.5-flash`), the parent **MUST NOT** retain tasks that reach the Pro risk floor (such as multi-component implementation, schema changes, security boundaries, or critical refactors). It MUST delegate implementation to `pro-worker` (Model: Pro) and verification to `pro-reviewer` (Model: Pro).
+This package pins only Gemini 4 models (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`). Using other providers in Antigravity, `inherit` model inheritance, and programmatic cross-model delegation are unverified and not supported by the Gemini CLI documentation consulted; do not rely on them.
+- **Mandatory Hydrogen/Neon delegation**: When the active parent session is Hydrogen (`gemini-4-hydrogen`), it **MUST NOT** retain tasks that reach Neon or Carbon complexity or trigger a Neon or Carbon risk floor (such as multi-component implementation, schema changes, security boundaries, or critical refactors), and **MUST** delegate them to `neon-worker` / `neon-reviewer` or `carbon-specialist` / `carbon-risk-reviewer` / `carbon-critical`. When the active parent session is Neon (`gemini-4-neon`), it **MUST NOT** retain Carbon-tier or high-risk tasks (70-100 or Carbon risk floor) and **MUST** delegate implementation to `carbon-specialist`, read-only critical pre-mutation analysis to `carbon-critical`, and verification to `carbon-risk-reviewer`.
 
 Do not expose the full score calculation unless it helps the user understand a
 decision or the user requests it.
@@ -112,16 +112,16 @@ decision or the user requests it.
 
 Risk floors override the numeric score:
 
-- At least Pro (or active Claude Sonnet / GPT equivalent): authentication behavior, public APIs, persistent-data changes,
+- At least Neon: authentication behavior, public APIs, persistent-data changes,
   migrations or schemas, production infrastructure, structural refactors,
   compatibility-sensitive changes, or multi-component implementation.
-- Pro with a read-only critical analysis before mutation: critical
+- Carbon with a read-only critical analysis before mutation: critical
   vulnerabilities, cryptography, authorization boundaries, credible data loss
   or corruption, difficult races or deadlocks, high-impact production failures,
   or ambiguous cross-system behavior with a large blast radius.
 
 A risk floor applies to the affected portion, not automatically to the entire
-request. Keep mechanical and well-bounded follow-up work in the lowest safe tier.
+request. Tasks scoring 0-34 that do not trigger a Neon or Carbon risk floor run on Hydrogen; tasks scoring 35-69 or triggering a Neon risk floor run on Neon; tasks scoring 70-100 or triggering a Carbon risk floor run on Carbon. Keep mechanical and well-bounded follow-up work in the lowest safe tier.
 
 Missing access, credentials, approval, tools, dependencies, or a usable
 environment is a blocker, not a reason to escalate models. Resolve or report
@@ -134,7 +134,7 @@ the blocker instead.
 First analyze what needs to be done, then assign each bounded unit to the
 smallest available agent that can safely complete and validate it. This is the
 primary execution objective; increasing the number of agents is not a goal.
-Use the routing score and risk floors above to choose Flash or Pro for each
+Use the routing score and risk floors above to choose Hydrogen, Neon, or Carbon for each
 unit independently, including discovery, implementation, and review.
 
 - Before substantial execution, identify the deliverables, dependencies,
@@ -150,8 +150,8 @@ unit independently, including discovery, implementation, and review.
   acceptance of results. Retain execution only where its capability or
   exclusive access is required, or a concrete exception below applies, and never for publication, writes to live systems, production messaging/persistence, credentials/secrets or deploy/systemd. Do not
   repeat an agent's full investigation or implementation as routine validation.
-- Select the smallest sufficient tier immediately. Do not try Flash first when
-  the score or a risk floor already requires Pro. Escalate only the affected
+- Select the smallest sufficient tier immediately. Do not try Hydrogen first when
+  the score or a risk floor already requires Neon or Carbon. Escalate only the affected
   unit when evidence shows the assigned capability is insufficient; keep
   remaining lower-tier work at its original tier.
 - Choose an explicit named role so a subagent does not accidentally inherit
@@ -167,19 +167,19 @@ units. Route them independently from the implementation they publish; do not
 inherit its capability tier because publication is in the same conversation.
 
 - For routine, explicitly authorized publication with known destinations and
-  validated changes, delegate the complete bounded workflow to `flash-worker`:
+  validated changes, delegate the complete bounded workflow to `hydrogen-worker`:
   inspect status and scoped diff, preserve unrelated work, stage explicit
   paths, create the requested commit, push the authorized branch to authorized
-  remotes, and verify each remote hash. Reuse an available Flash worker.
+  remotes, and verify each remote hash. Reuse an available Hydrogen worker.
 - Send compact evidence: repository, branch, allowed files, destinations,
   authorization, completed checks, and known limits. Reuse valid evidence;
   rerun checks only for new changes, failures, or unresolved concerns.
 - The main agent coordinates and accepts the result. It must not retain a
   whole routine publication workflow; publication is never handled directly as
   trivial work or pinpoint reading. If delegation is unavailable or prohibited, state the concrete blocker and use
-  only the necessary authorized fallback without claiming Flash execution.
+  only the necessary authorized fallback without claiming Hydrogen execution.
 - Escalate only the affected unit when conflicts, uncertain scope,
-  compatibility, release semantics, deployment, or material risk requires Pro.
+  compatibility, release semantics, deployment, or material risk requires Neon or Carbon.
   Routine Git commit/push is not itself a migration or production
   infrastructure change; deployment has a separate risk assessment.
 - Missing credentials, network access, or sandbox approval requires normal
@@ -197,7 +197,7 @@ task, including earlier turns; do not split a substantial task into apparently
 trivial turns to avoid these checkpoints.
 
 - For a large or unfamiliar repository, delegate one targeted read-only
-  discovery task to `flash-explorer` before broad local exploration. Its
+  discovery task to `hydrogen-explorer` before broad local exploration. Its
   capsule must contain relevant files and symbols, execution path, constraints,
   likely tests, and unresolved questions. Reuse it instead of repeating the
   scan.
@@ -249,7 +249,7 @@ trivial turns to avoid these checkpoints.
   investigation, a task beyond 3 files of one component, or routine publication.
 - If the active model is below the required tier, delegate that unit to an
   agent at or above the required tier. Never escalate the entire request when
-  only one bounded unit requires Pro.
+  only one bounded unit requires Neon or Carbon.
 - Actively apply the parallelization guidelines above whenever independent work exists. Avoid sequential execution bottlenecks when tasks can be safely parallelized.
 - Keep a shared browser session, live mutation, or other exclusive resource
   under one owner's control. Delegate local artifact analysis or review of
@@ -267,13 +267,13 @@ delegate, wait for, verify, and synthesize parallel work.
 
 ## Agent selection
 
-- `flash-explorer`: targeted read-only discovery and compact context capsules.
-- `flash-worker`: narrow, well-specified, low-risk implementation or mechanical work.
-- `pro-worker`: normal engineering implementation, debugging, and related multi-file changes.
-- `pro-reviewer`: independent correctness, regression, and test review.
-- `pro-specialist`: difficult implementation or ambiguous, high-impact reasoning.
-- `pro-risk-reviewer`: independent review of complex or high-risk changes.
-- `pro-critical`: read-only analysis of critical security, data, concurrency, or
+- `hydrogen-explorer`: targeted read-only discovery and compact context capsules.
+- `hydrogen-worker`: narrow, well-specified, low-risk implementation or mechanical work.
+- `neon-worker`: normal engineering implementation, debugging, and related multi-file changes.
+- `neon-reviewer`: independent correctness, regression, and test review.
+- `carbon-specialist`: difficult implementation or ambiguous, high-impact reasoning.
+- `carbon-risk-reviewer`: independent review of complex or high-risk changes.
+- `carbon-critical`: read-only analysis of critical security, data, concurrency, or
   production risk before mutation.
 
 Give every delegated agent a bounded deliverable, authorized scope, concise
@@ -322,18 +322,16 @@ completed or blocked; do not expose the full numeric routing calculation.
 
 ### Model usage report format (Gemini)
 
-The package defines Google agents only: **Flash** (`gemini-2.5-flash`) for lower-tier
-executions and **Pro** (`gemini-2.5-pro`) for reasoning, specialist and high-risk review
-executions. Report the models that actually ran. Other providers (for example Claude or
-ChatGPT in Google Antigravity) are not verified by this package; add a row for one only
-if the user configured it and it really executed.
+The package defines Google Gemini 4 agents only: **Hydrogen** (`gemini-4-hydrogen`) for lower-tier
+discovery and mechanical executions, **Neon** (`gemini-4-neon`) for normal engineering implementation, debugging, and standard review executions, and **Carbon** (`gemini-4-carbon`) for specialist and high-risk/critical executions. Report the models that actually ran. Use the exact model tier names `Hydrogen`, `Neon`, and `Carbon` in the `Modelo` column without parenthetical aliases, cross-provider comparisons, or alternative tier labels.
 
 ### Utilização dos modelos
 
 | Modelo | Execuções | Utilização |
 |---|---:|---:|
-| Flash | X | XX% |
-| Pro | X | XX% |
+| Hydrogen | X | XX% |
+| Neon | X | XX% |
+| Carbon | X | XX% |
 
 **Total de execuções de subagentes:** X
 

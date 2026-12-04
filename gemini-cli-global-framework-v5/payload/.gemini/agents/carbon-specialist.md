@@ -1,6 +1,6 @@
 ---
-name: pro-specialist
-description: Pro-level specialist for a difficult implementation portion or ambiguous, high-impact reasoning.
+name: carbon-specialist
+description: Carbon-level specialist for a difficult implementation portion or ambiguous, high-impact reasoning.
 kind: local
 tools:
   - read_file
@@ -10,7 +10,7 @@ tools:
   - replace
   - write_file
   - run_shell_command
-model: gemini-2.5-pro
+model: gemini-4-carbon
 temperature: 0.2
 max_turns: 45
 timeout_mins: 10

@@ -20,6 +20,7 @@ ALL_KNOWN_SPECS=(
     "proxmox-specialist"
     "shell-python-specialist"
     "docker-kubernetes-specialist"
+    "frontend-specialist"
 )
 
 add_specialist() {
@@ -57,7 +58,9 @@ Especialistas de domínio opcionais:
   --with-shell-python-specialist    Instala o especialista Shell & Python (Bash/POSIX sh/Python 3.10+)
   --with-docker-kubernetes-specialist
                                     Instala o especialista Docker & Kubernetes (Compose/K8s/Helm)
-  --with-all-specialists            Instala todos os 11 especialistas de domínio acima
+  --with-frontend-specialist        Instala o especialista UX/UI e Frontend Moderno
+                                    (alias: --with-ux-ui-specialist)
+  --with-all-specialists            Instala todos os 12 especialistas de domínio acima
 EOF
     exit "${1:-0}"
 }
@@ -134,6 +137,10 @@ while [ $# -gt 0 ]; do
             ;;
         --with-docker-kubernetes-specialist)
             add_specialist "docker-kubernetes-specialist"
+            shift
+            ;;
+        --with-frontend-specialist|--with-ux-ui-specialist)
+            add_specialist "frontend-specialist"
             shift
             ;;
         --with-all-specialists)

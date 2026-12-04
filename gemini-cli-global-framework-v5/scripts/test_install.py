@@ -10,12 +10,14 @@ SCRIPT = Path(__file__).with_name('install.sh').resolve()
 PAYLOAD = SCRIPT.parents[1] / 'payload'
 OPTIONAL_PAYLOAD = SCRIPT.parents[1] / 'optional' / 'zabbix-specialist' / 'payload'
 GRAFANA_PAYLOAD = SCRIPT.parents[1] / 'optional' / 'grafana-specialist' / 'payload'
+FRONTEND_PAYLOAD = SCRIPT.parents[1] / 'optional' / 'frontend-specialist' / 'payload'
 TOOL = next(p.name for p in PAYLOAD.iterdir() if p.is_dir() and p.name.startswith('.'))
 SPECS = [
     'zabbix-specialist', 'grafana-specialist', 'ansible-specialist',
     'loki-specialist', 'prometheus-specialist', 'netops-specialist',
     'sre-incident-specialist', 'database-tuning-specialist', 'proxmox-specialist',
     'shell-python-specialist', 'docker-kubernetes-specialist',
+    'frontend-specialist',
 ]
 
 
@@ -61,6 +63,22 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(specialist.read_bytes(), (GRAFANA_PAYLOAD / TOOL / 'skills' / 'grafana-specialist' / 'SKILL.md').read_bytes())
             self.assertFalse(native_agent.exists(), 'specialist must not install a model-pinned native agent')
 
+    def test_frontend_specialist_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'project'
+            base = subprocess.run(['bash', str(SCRIPT), '--target', str(target), '--apply'], capture_output=True, text=True)
+            self.assertEqual(base.returncode, 0)
+            specialist = target / TOOL / 'skills' / 'frontend-specialist' / 'SKILL.md'
+            native_agent = target / TOOL / 'agents' / 'frontend-specialist.md'
+            self.assertFalse(specialist.exists())
+            audit = subprocess.run(['bash', str(SCRIPT), '--target', str(target), '--with-frontend-specialist'], capture_output=True, text=True)
+            self.assertEqual(audit.returncode, 0)
+            self.assertFalse(specialist.exists(), 'optional audit must not write')
+            install = subprocess.run(['bash', str(SCRIPT), '--target', str(target), '--with-frontend-specialist', '--apply'], capture_output=True, text=True)
+            self.assertEqual(install.returncode, 0)
+            self.assertEqual(specialist.read_bytes(), (FRONTEND_PAYLOAD / TOOL / 'skills' / 'frontend-specialist' / 'SKILL.md').read_bytes())
+            self.assertFalse(native_agent.exists(), 'specialist must not install a model-pinned native agent')
+
     def test_with_all_specialists(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / 'project_all'
@@ -71,7 +89,7 @@ class InstallerTests(unittest.TestCase):
                 "loki-specialist", "prometheus-specialist", "netops-specialist",
                 "sre-incident-specialist", "database-tuning-specialist",
                 "proxmox-specialist", "shell-python-specialist",
-                "docker-kubernetes-specialist"
+                "docker-kubernetes-specialist", "frontend-specialist"
             ]
             for s in specs:
                 skill_file = target / TOOL / 'skills' / s / 'SKILL.md'

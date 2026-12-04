@@ -1,5 +1,5 @@
 ---
-name: pro-risk-reviewer
+name: carbon-risk-reviewer
 description: Independent read-only reviewer for complex or high-risk changes, including security, data, concurrency, operations, and compatibility.
 kind: local
 tools:
@@ -7,7 +7,7 @@ tools:
   - grep_search
   - glob
   - list_directory
-model: gemini-2.5-pro
+model: gemini-4-carbon
 temperature: 0.2
 max_turns: 40
 timeout_mins: 10

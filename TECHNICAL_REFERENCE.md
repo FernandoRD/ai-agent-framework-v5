@@ -74,7 +74,7 @@ Para trabalhos não triviais, o agente principal estima a complexidade de 0 a 10
 - **Codex (3 faixas):** 0–34 Luna (`gpt-5.6-luna`), 35–69 Terra (`gpt-5.6-terra`), 70–100 Sol (`gpt-5.6-sol`), conforme os TOMLs dos agentes do pacote.
 - **Claude Code (3 faixas):** 0–34 Haiku, 35–69 Sonnet, 70–100 Opus (agentes com `model: haiku`, `sonnet` e `opus`). Na API da Anthropic os aliases resolvem para a família 5.5 (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`); em outros provedores podem resolver para versões anteriores. Fable não é usado no roteamento. Detalhes e como fixar os IDs: [README do pacote](claude-code-global-framework-v5/README.md#modelos-da-família-55).
 - **Cursor (3 faixas):** 0–34 Composer (`composer-2.5[fast=false]`), 35–69 Sonnet (`claude-sonnet-5`), 70–100 Opus (`claude-opus-5[effort=high]`), conforme os agentes do pacote.
-- **Gemini CLI / Google Antigravity (faixas 0–34 / 35–69 / 70–100):** 0–34 Flash (`gemini-2.5-flash`); 35–69 e 70–100 usam Pro (`gemini-2.5-pro`). O pacote fixa o mesmo modelo Pro nas duas faixas superiores: a faixa escolhe o papel do agente (`pro-worker`/`pro-reviewer` vs. `pro-specialist`/`pro-risk-reviewer`/`pro-critical`), não um modelo diferente.
+- **Gemini CLI / Google Antigravity (3 tiers):** 0–34 Hydrogen (`gemini-4-hydrogen`: `hydrogen-explorer`, `hydrogen-worker`); 35–69 Neon (`gemini-4-neon`: `neon-worker`, `neon-reviewer`); 70–100 Carbon (`gemini-4-carbon`: `carbon-specialist`, `carbon-risk-reviewer`, `carbon-critical`).
 - **Kimi Code (3 faixas):** 0–34 K2.7 (`kimi-for-coding-highspeed`; `k27-explorer`, `k27-worker`), 35–69 K2.8 (`kimi-for-coding`; `k28-worker`, `k28-reviewer`), 70–100 K3 (`k3`; `k3-specialist`, `k3-reviewer`, `k3-critical`). O Kimi Code não fixa modelo por subagente (sem campo `model` nos arquivos de agente): os nomes são o modelo de sessão recomendado por faixa e a faixa garante o papel; em runtime todos os subagentes rodam o modelo ativo da sessão.
 
 - **Hermes Agent (3 faixas, sem modelo fixo):** 0–34 Luna = filhos do `delegate_task` em `delegation.model`/`delegation.provider` (pin global por sessão); 35–69 Terra e 70–100 Sol = `hermes chat -Q --oneshot -m <modelo> -s <papel>`, tarefa kanban com modelo por tarefa, ou filhos herdando um principal daquela faixa. Os papéis são skills (`.hermes/skills/<papel>/SKILL.md`); o usuário escolhe os modelos.
@@ -84,8 +84,8 @@ Os IDs acima são os configurados nos pacotes; não comprovam disponibilidade ne
 ### 4. Pisos de Risco (Risk Floors)
 
 Os pisos de risco sobrepõem a pontuação numérica:
-- **Piso Intermediário (ao menos Terra / Sonnet / Pro):** autenticação, APIs públicas, alterações em persistência, migrações de esquemas, infraestrutura de produção, refatorações estruturais, matriz de compatibilidade e mudanças multi-componente.
-- **Piso Crítico (Sol / Opus / Pro com análise prévia somente leitura):** vulnerabilidades críticas, criptografia, fronteiras de autorização, risco de perda/corrupção de dados, condições de corrida difíceis e falhas de produção de grande impacto.
+- **Piso Intermediário (ao menos Terra / Sonnet / Neon):** autenticação, APIs públicas, alterações em persistência, migrações de esquemas, infraestrutura de produção, refatorações estruturais, matriz de compatibilidade e mudanças multi-componente.
+- **Piso Crítico (Sol / Opus / Carbon com análise prévia somente leitura):** vulnerabilidades críticas, criptografia, fronteiras de autorização, risco de perda/corrupção de dados, condições de corrida difíceis e falhas de produção de grande impacto.
 
 O piso de risco aplica-se à fração afetada, não a toda a solicitação. Tarefas posteriores de apoio mecânico ou publicação retornam ao menor tier seguro.
 
@@ -111,9 +111,9 @@ Para evitar gargalos de despacho sequencial defensivo ("1 agente por vez"), o Fr
 - **Pipelining de Revisão Independente:** Enquanto o revisor independente inspeciona os artefatos gerados, o agente principal prossegue executando testes, compilações ou validações complementares.
 - **Custódia Exclusiva de Recursos Críticos:** Sessões compartilhadas de navegadores, mutações ao vivo em banco de dados ou deploys em staging permanecem sob a guarda de um único agente executor.
 
-### 3. Agentes Pais em Modelo Flash (Gemini CLI / Antigravity)
+### 3. Agentes Pais em Modelo Hydrogen ou Neon (Gemini CLI / Antigravity)
 
-Quando o agente principal estiver operando em um modelo Flash (por restrição de quota, configuração de IDE ou escolha do usuário), **ele não deve reter a implementação nem a revisão de tarefas com score $\ge 35$ ou que atinjam o piso de risco**. O agente pai Flash deve atuar como coordenador, delegando a implementação ao `pro-worker` e a verificação ao `pro-reviewer`.
+Quando o agente principal estiver operando em um modelo Hydrogen ou Neon (por restrição de quota, configuração de IDE ou escolha do usuário), **ele não deve reter a implementação nem a revisão de tarefas de tier superior ou que atinjam um piso de risco acima da sua faixa (Neon ou Carbon para Hydrogen; Carbon para Neon)**. Um agente pai Hydrogen deve delegar tarefas da faixa 35–69 ou com piso Neon ao `neon-worker` e `neon-reviewer`, e agentes pais Hydrogen ou Neon devem atuar como coordenadores para tarefas $\ge 70$ ou com piso de risco Carbon, delegando a implementação ao `carbon-specialist` e a verificação ao `carbon-risk-reviewer`.
 
 ### 4. Suporte Multi-Provedor no Google Antigravity
 
@@ -128,7 +128,7 @@ O fluxo de publicação (inspeção de git status/diff, staging explícito, comm
 - Após a validação das alterações por testes e revisão, o principal delega o fluxo completo de publicação ao worker de menor tier disponível:
   - **Codex:** `luna_worker`
   - **Claude Code:** `haiku-worker`
-  - **Gemini CLI / Antigravity:** `flash-worker`
+  - **Gemini CLI / Antigravity:** `hydrogen-worker`
   - **Cursor:** `luna-worker` (Composer)
   - **Hermes:** `luna-worker` (skill carregada por um filho do `delegate_task` em `delegation.model`)
   - **Kimi Code:** `k27-worker` (K2.7)
@@ -145,7 +145,7 @@ Todas as seis distribuições do framework contam com instaladores e ferramentas
 |---|---|---|
 | **Codex** | `scripts/install.sh`, `install.fish`, `install.ps1`, `install-wsl.ps1`, `diagnose.*`, `uninstall.*`, `validate.py` | Global padrão (`~/.codex`) ou Por Projeto (`--target`) |
 | **Claude Code** | `scripts/install.sh`, `install.fish`, `install.ps1`, `test_install.py` (19 testes) | Por Projeto padrão (`--target`) ou Global (`--global`) |
-| **Gemini CLI** | `scripts/install.sh`, `install.fish`, `install.ps1`, `test_install.py` (20 testes) | Por Projeto padrão (`--target`) ou Global (`--global`) |
+| **Gemini CLI** | `scripts/install.sh`, `install.fish`, `install.ps1`, `test_install.py` (21 testes) | Por Projeto padrão (`--target`) ou Global (`--global`) |
 | **Cursor** | `scripts/install.sh`, `install.fish`, `install.ps1`, `test_install.py` (20 testes) | Por Projeto padrão (`--target`) ou Global (`--global`) |
 | **Hermes** | `scripts/install.sh`, `install.fish`, `install.ps1`, `test_install.py` (20 testes; idênticos aos do Gemini CLI e do Cursor) | Por Projeto padrão (`--target`) ou Global (`--global`) |
 | **Kimi Code** | `scripts/install.sh`, `install.fish`, `install.ps1`, `test_install.py` (20 testes) | Por Projeto padrão (`--target`) ou Global (`--global`) |
@@ -247,20 +247,22 @@ Zabbix e Grafana acrescentam, além dessa estrutura padrão, o guia opcional `in
 
 ## Formato obrigatório do relatório de modelos
 
-No Gemini CLI, a tabela de utilização usa a nomenclatura do Google (`Flash` e `Pro`). O `GEMINI.md` do pacote define apenas essas duas famílias de modelos; outros provedores (como Claude ou ChatGPT em Google Antigravity) não são verificados e devem ser reportados apenas se o usuário os configurou e realmente os executou.
+No Gemini CLI, a tabela de utilização usa a nomenclatura da família Gemini 4 (`Hydrogen`, `Neon` e `Carbon`). O `GEMINI.md` do pacote define apenas essas três famílias de modelos; outros provedores (como Claude ou ChatGPT em Google Antigravity) não são verificados e devem ser reportados apenas se o usuário os configurou e realmente os executou.
 
 ### Utilização dos modelos
 
 | Modelo | Execuções | Utilização |
 |---|---:|---:|
-| Flash | X | XX% |
-| Pro | X | XX% |
+| Hydrogen | X | XX% |
+| Neon | X | XX% |
+| Carbon | X | XX% |
 
 **Total de execuções de subagentes:** X
 
-- Execuções em tiers inferiores ou workers rápidos são contabilizadas em **Flash** (`gemini-2.5-flash`).
-- Execuções em tiers de raciocínio, especialistas ou revisores de alto risco são contabilizadas em **Pro** (`gemini-2.5-pro`).
-- Quando a tarefa for realizada diretamente pelo modelo principal sem acionamento de subagentes, registra-se 1 execução (100%) na família do modelo ativo (Flash ou Pro) e 0 nas demais, informando a justificativa técnica para a execução direta.
+- Execuções em descoberta somente leitura, tarefas mecânicas ultraleves e publicação rotineira são contabilizadas em **Hydrogen** (`gemini-4-hydrogen`).
+- Execuções de engenharia padrão, múltiplos arquivos, implementação de complexidade média e revisão independente são contabilizadas em **Neon** (`gemini-4-neon`).
+- Execuções em especialistas ou revisores/analistas de alto risco e risco crítico são contabilizadas em **Carbon** (`gemini-4-carbon`).
+- Quando a tarefa for realizada diretamente pelo modelo principal sem acionamento de subagentes, registra-se 1 execução (100%) na família do modelo ativo (Hydrogen, Neon ou Carbon) e 0 nas demais, informando a justificativa técnica para a execução direta.
 
 No Kimi Code, a tabela usa as linhas **K2.7**, **K2.8** e **K3** e registra os papéis de agente que realmente executaram, com o modelo ativo da sessão declarado à parte: o Kimi Code roda todos os subagentes no modelo da sessão, então um tier nunca deve ser reportado como modelo executado sem evidência de runtime.
 

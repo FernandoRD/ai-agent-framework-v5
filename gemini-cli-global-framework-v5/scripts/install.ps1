@@ -32,8 +32,10 @@
     Instala a extensão opcional Shell & Python Specialist (Bash, POSIX sh, fish, Python 3.10+).
 .PARAMETER WithDockerKubernetesSpecialist
     Instala a extensão opcional Docker & Kubernetes Specialist (Docker Engine, Compose v2, Kubernetes, Helm).
+.PARAMETER WithFrontendSpecialist
+    Instala a extensão opcional Frontend & UX/UI Specialist (Design Systems, Tokens, Acessibilidade, Mobile-First).
 .PARAMETER WithAllSpecialists
-    Instala simultaneamente todos os 11 especialistas de domínio disponíveis.
+    Instala simultaneamente todos os 12 especialistas de domínio disponíveis.
 .PARAMETER Help
     Exibe a mensagem de ajuda com todas as opções.
 #>
@@ -80,6 +82,9 @@ param(
     [Alias("with-docker-kubernetes-specialist")]
     [switch]$WithDockerKubernetesSpecialist,
 
+    [Alias("with-frontend-specialist", "with-ux-ui-specialist")]
+    [switch]$WithFrontendSpecialist,
+
     [Alias("with-all-specialists")]
     [switch]$WithAllSpecialists,
 
@@ -116,7 +121,10 @@ Especialistas de domínio opcionais:
   -WithShellPythonSpecialist     Instala o especialista Shell & Python (Bash/POSIX sh/Python 3.10+)
   -WithDockerKubernetesSpecialist
                                  Instala o especialista Docker & Kubernetes (Compose/K8s/Helm)
-  -WithAllSpecialists            Instala todos os 11 especialistas de domínio acima
+  -WithFrontendSpecialist        Instala o especialista UX/UI e Frontend Moderno
+                                 (alias: -with-frontend-specialist)
+                                 (alias: -with-ux-ui-specialist)
+  -WithAllSpecialists            Instala todos os 12 especialistas de domínio acima
 "@
 }
 
@@ -173,6 +181,7 @@ $knownSpecialists = @(
     @{ Name = "proxmox-specialist"; Enabled = ($WithProxmoxSpecialist -or $WithAllSpecialists) }
     @{ Name = "shell-python-specialist"; Enabled = ($WithShellPythonSpecialist -or $WithAllSpecialists) }
     @{ Name = "docker-kubernetes-specialist"; Enabled = ($WithDockerKubernetesSpecialist -or $WithAllSpecialists) }
+    @{ Name = "frontend-specialist"; Enabled = ($WithFrontendSpecialist -or $WithAllSpecialists) }
 )
 
 foreach ($spec in $knownSpecialists) {

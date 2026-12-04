@@ -1,6 +1,6 @@
 ---
 id: grf-002
-route: terra
+route: neon
 ---
 
 ## Prompt

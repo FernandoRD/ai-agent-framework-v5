@@ -1,5 +1,5 @@
 ---
-name: pro-critical
+name: carbon-critical
 description: Read-only critical-risk analyst for security, authorization, data corruption, concurrency, and production-risk boundaries before mutation.
 kind: local
 tools:
@@ -7,7 +7,7 @@ tools:
   - grep_search
   - glob
   - list_directory
-model: gemini-2.5-pro
+model: gemini-4-carbon
 temperature: 0.2
 max_turns: 45
 timeout_mins: 10

@@ -4,7 +4,7 @@ Framework de roteamento de tarefas de engenharia entre agentes de IA. A v5 faz o
 
 O repositório distribui uma implementação nativa para Codex e adaptações por projeto para Claude Code, Gemini CLI (Google Antigravity), Cursor, Hermes Agent e Kimi Code. As adaptações preservam a política de decisão; os nomes e a disponibilidade dos modelos dependem de cada plataforma.
 
-Em todas as variantes, a publicação é roteada separadamente: commits e pushes rotineiros, autorizados e com mudanças validadas são delegados ao worker de menor capacidade suficiente (Luna no Codex, Haiku no Claude Code, Flash no Gemini CLI / Antigravity, Composer no Cursor, o `delegation.model` no Hermes e K2.7 no Kimi Code), mesmo quando a implementação usou um agente maior. O fluxo reaproveita as validações disponíveis, preserva alterações alheias e confere o hash em cada remote. Conflitos e riscos adicionais elevam apenas a etapa afetada; falta de acesso não justifica trocar por um modelo mais caro.
+Em todas as variantes, a publicação é roteada separadamente: commits e pushes rotineiros, autorizados e com mudanças validadas são delegados ao worker de menor capacidade suficiente (Luna no Codex, Haiku no Claude Code, Hydrogen no Gemini CLI / Antigravity, Composer no Cursor, o `delegation.model` no Hermes e K2.7 no Kimi Code), mesmo quando a implementação usou um agente maior. O fluxo reaproveita as validações disponíveis, preserva alterações alheias e confere o hash em cada remote. Conflitos e riscos adicionais elevam apenas a etapa afetada; falta de acesso não justifica trocar por um modelo mais caro.
 
 ## Pacotes
 
@@ -14,7 +14,7 @@ Versões atuais (arquivo `VERSION`): Codex 5.0.1, Claude Code 5.2.0-claude-code,
 | --- | --- | --- | --- |
 | [codex-global-framework-v5](codex-global-framework-v5/) | Codex | Global (padrão) ou Por projeto | Luna, Terra e Sol |
 | [claude-code-global-framework-v5](claude-code-global-framework-v5/) | Claude Code | Por projeto (padrão) ou Global | Haiku, Sonnet e Opus |
-| [gemini-cli-global-framework-v5](gemini-cli-global-framework-v5/) | Gemini CLI / Antigravity | Por projeto (padrão) ou Global | Flash (0-34) e Pro (35-100) |
+| [gemini-cli-global-framework-v5](gemini-cli-global-framework-v5/) | Gemini CLI / Antigravity | Por projeto (padrão) ou Global | Hydrogen (0-34), Neon (35-69) e Carbon (70-100) |
 | [cursor-global-framework-v5](cursor-global-framework-v5/) | Cursor | Por projeto (padrão) ou Global | Composer, Sonnet e Opus |
 | [hermes-global-framework-v5](hermes-global-framework-v5/) | Hermes Agent | Por projeto (padrão) ou Global | Luna, Terra e Sol (sem modelo fixo; escolhidos pelo usuário) |
 | [kimi-code-global-framework-v5](kimi-code-global-framework-v5/) | Kimi Code | Por projeto (padrão) ou Global | K2.7 (0-34), K2.8 (35-69) e K3 (70-100) — modelo recomendado por faixa; subagentes rodam o modelo da sessão |

@@ -7,13 +7,13 @@
   },
   "agents": {
     "overrides": {
-      "flash-explorer": { "enabled": true },
-      "flash-worker": { "enabled": true },
-      "pro-worker": { "enabled": true },
-      "pro-reviewer": { "enabled": true },
-      "pro-specialist": { "enabled": true },
-      "pro-risk-reviewer": { "enabled": true },
-      "pro-critical": { "enabled": true }
+      "hydrogen-explorer": { "enabled": true },
+      "hydrogen-worker": { "enabled": true },
+      "neon-worker": { "enabled": true },
+      "neon-reviewer": { "enabled": true },
+      "carbon-specialist": { "enabled": true },
+      "carbon-risk-reviewer": { "enabled": true },
+      "carbon-critical": { "enabled": true }
     }
   }
 }

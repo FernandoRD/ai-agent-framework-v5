@@ -1,5 +1,5 @@
 ---
-name: flash-explorer
+name: hydrogen-explorer
 description: Read-only codebase investigator for a bounded unfamiliar scope; returns a compact context capsule before higher-risk work.
 kind: local
 tools:
@@ -7,7 +7,7 @@ tools:
   - grep_search
   - glob
   - list_directory
-model: gemini-2.5-flash
+model: gemini-4-hydrogen
 temperature: 0.2
 max_turns: 20
 timeout_mins: 10

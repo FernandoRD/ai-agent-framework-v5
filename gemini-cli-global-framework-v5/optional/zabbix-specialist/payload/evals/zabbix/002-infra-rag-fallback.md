@@ -1,6 +1,6 @@
 ---
 id: zbx-002
-route: terra
+route: neon
 ---
 
 ## Prompt

@@ -3,7 +3,7 @@ name: grafana-specialist
 description: Design high-impact dashboards, custom HTML Graphics panels, API automation, and safe Grafana 12+ operations.
 ---
 
-This optional skill supplies Grafana domain procedures, UI/UX design standards, and HTML Graphics panel development. The framework routing policy remains authoritative for model selection (Flash/Pro, Haiku/Sonnet/Opus, Luna/Terra/Sol) and risk floors.
+This optional skill supplies Grafana domain procedures, UI/UX design standards, and HTML Graphics panel development. The framework routing policy remains authoritative for Hydrogen/Neon/Carbon model selection and risk floors.
 
 Establish the Grafana version (prioritizing Grafana 12 while supporting 11.x/10.x), plugin availability, datasource topology, dashboard UID/slug, and target audience. Keep observed data separate from visual assumptions. Prefer read-only exploration and draft panels in test environments before altering production dashboards or provisioning.
 

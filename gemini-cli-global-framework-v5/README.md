@@ -14,24 +14,24 @@ da v5 original. Ela suporta o ecossistema completo de modelos:
 
 | Faixa v5 | Tier Google | Modelos Google | Agentes |
 | --- | --- | --- | --- |
-| 0-34 | Flash | `gemini-2.5-flash` | `flash-explorer`, `flash-worker` |
-| 35-69 | Pro | `gemini-2.5-pro` | `pro-worker`, `pro-reviewer` |
-| 70-100 | Pro (alto risco) | `gemini-2.5-pro` | `pro-specialist`, `pro-risk-reviewer`, `pro-critical` |
+| 0-34 | Hydrogen | `gemini-4-hydrogen` | `hydrogen-explorer`, `hydrogen-worker` |
+| 35-69 | Neon | `gemini-4-neon` | `neon-worker`, `neon-reviewer` |
+| 70-100 | Carbon (alto risco) | `gemini-4-carbon` | `carbon-specialist`, `carbon-risk-reviewer`, `carbon-critical` |
 
-O pacote fixa o mesmo modelo Pro nas duas faixas superiores; a faixa escolhe o papel do agente, não outro modelo.
+O pacote distribui três modelos da família Gemini 4 conforme a faixa de complexidade e risco: Hydrogen (0-34), Neon (35-69) e Carbon (70-100).
 
 ### Modelos de outros provedores (não verificado)
 
-Este pacote fixa apenas modelos Gemini (`gemini-2.5-pro` e `gemini-2.5-flash`) nos
+Este pacote fixa apenas modelos Gemini 4 (`gemini-4-hydrogen`, `gemini-4-neon` e `gemini-4-carbon`) nos
 agentes. O uso de outros provedores no Google Antigravity, a herança de modelo
 (`inherit`) por subagentes e a delegação programática entre modelos não foram
 verificados nem são sustentados pela documentação do Gemini CLI consultada;
 não dependa deles.
-- **Regra obrigatória para o agente Flash**: Quando a sessão principal estiver operando em Flash, o agente **não pode reter diretamente** tarefas não triviais com piso de risco Pro (implementações multi-componentes, refatorações amplas, segurança). Ele deve obrigatoriamente despachar subagentes com modelo **Pro** (ou modelo de alto raciocínio ativo).
+- **Regra obrigatória para os agentes Hydrogen e Neon**: Quando a sessão principal estiver operando em Hydrogen, o agente **não pode reter diretamente** tarefas não triviais de tier superior ou com piso de risco Neon ou Carbon (implementações multi-componentes, refatorações amplas, segurança), devendo delegar tarefas da faixa Neon (35-69) para `neon-worker` ou `neon-reviewer` e tarefas Carbon para `carbon-specialist`, `carbon-risk-reviewer` ou `carbon-critical`. Quando a sessão principal estiver operando em Neon, deve obrigatoriamente despachar subagentes com modelo **Carbon** para tarefas de alto risco (70-100) ou com piso de risco Carbon.
 
 ### Relatório de utilização de modelos
 
-O relatório final registra as execuções dos agentes do pacote: **Flash** (`gemini-2.5-flash`) e **Pro** (`gemini-2.5-pro`). Outros provedores (Claude, ChatGPT) não são verificados por este pacote; só inclua linha para eles se o usuário os configurar e eles realmente executarem.
+O relatório final registra as execuções dos agentes do pacote: **Hydrogen** (`gemini-4-hydrogen`), **Neon** (`gemini-4-neon`) e **Carbon** (`gemini-4-carbon`). A coluna Modelo da tabela deve exibir exclusivamente os nomes Hydrogen, Neon e Carbon, sem parênteses, aliases ou comparações com outros provedores.
 
 ## Conteúdo e destino
 
@@ -45,13 +45,13 @@ O arquivo `GEMINI.md` é copiado para a raiz do projeto e os subagentes para a p
 ├── GEMINI.md
 └── .gemini/
     └── agents/
-        ├── flash-explorer.md
-        ├── flash-worker.md
-        ├── pro-worker.md
-        ├── pro-reviewer.md
-        ├── pro-specialist.md
-        ├── pro-risk-reviewer.md
-        └── pro-critical.md
+        ├── hydrogen-explorer.md
+        ├── hydrogen-worker.md
+        ├── neon-worker.md
+        ├── neon-reviewer.md
+        ├── carbon-specialist.md
+        ├── carbon-risk-reviewer.md
+        └── carbon-critical.md
 ```
 
 ### 2. Global no `$HOME` (`--global` ou `--target ~`):
@@ -61,8 +61,10 @@ Tudo fica guardado **dentro** de `~/.gemini/`, evitando arquivos soltos no diret
 ~/.gemini/
 ├── GEMINI.md
 └── agents/
-    ├── flash-explorer.md
-    ├── flash-worker.md
+    ├── hydrogen-explorer.md
+    ├── hydrogen-worker.md
+    ├── neon-worker.md
+    ├── neon-reviewer.md
     ├── ...
 ```
 
@@ -81,7 +83,7 @@ vem habilitado por padrão, mas declarar o valor torna a dependência explícita
 3. Use `/agents` para confirmar que os sete agentes foram encontrados.
 4. A delegação automática depende da descrição do agente e da decisão do
    principal. Para tornar uma chamada explícita, inicie a solicitação com
-   `@flash-explorer`, `@pro-reviewer` ou outro nome definido.
+   `@hydrogen-explorer`, `@neon-worker`, `@neon-reviewer` ou outro nome definido.
 
 O Gemini CLI atual permite que o principal chame subagentes locais, mas um
 subagente não pode chamar outro subagente. Por isso o principal deve manter a
@@ -91,15 +93,15 @@ orquestração, a espera, a integração e a validação final.
 
 Publicação rotineira é uma unidade separada da implementação. Com mudanças
 validadas, branch e remotes conhecidos e autorização explícita, o principal
-delega ao `flash-worker` o fluxo completo: status e diff no escopo, staging de
+delega ao `hydrogen-worker` o fluxo completo: status e diff no escopo, staging de
 caminhos explícitos, commit pedido, push aos remotes autorizados e conferência
 do hash de cada remote. O repasse contém evidência compacta (repositório,
 branch, arquivos permitidos, destinos, autorização, verificações e limites),
-reutilizada até surgir mudança, falha ou dúvida nova. O `flash-worker` não
+reutilizada até surgir mudança, falha ou dúvida nova. O `hydrogen-worker` não
 delegará esse trabalho: a orquestração continua exclusivamente no principal.
 
 Conflito, escopo incerto, compatibilidade, release, deploy ou outro risco
-material elevam somente a unidade afetada para Pro. Ausência de credencial,
+material elevam somente a unidade afetada para Neon ou Carbon. Ausência de credencial,
 rede ou permissão exige o fluxo normal de acesso, nunca modelo mais forte ou
 contorno de aprovação. A política não concede autoridade para novos destinos,
 mudança de privacidade, release, deploy, force push ou reescrita de histórico;
@@ -121,8 +123,8 @@ Publicação continua sempre delegada e nunca é trivial nem leitura pontual.
 
 ## Limites de permissão
 
-`flash-explorer`, `pro-reviewer`, `pro-risk-reviewer` e
-`pro-critical` recebem apenas `read_file`, `grep_search`, `glob` e `list_directory`. Eles não
+`hydrogen-explorer`, `neon-reviewer`, `carbon-risk-reviewer` e
+`carbon-critical` recebem apenas `read_file`, `grep_search`, `glob` e `list_directory`. Eles não
 herdam shell, ferramentas de escrita ou MCP. Os demais agentes recebem uma lista explícita de ferramentas locais de leitura, busca, edição e shell, sem herdar MCPs; a política exige que o
 principal envie escopo, autoridade e condição de parada.
 
@@ -175,24 +177,25 @@ No Windows (PowerShell):
 
 ### Especialistas opcionais
 
-Os 11 especialistas (`zabbix-specialist`, `grafana-specialist`, `ansible-specialist`,
+Os 12 especialistas (`zabbix-specialist`, `grafana-specialist`, `ansible-specialist`,
 `loki-specialist`, `prometheus-specialist`, `netops-specialist`, `sre-incident-specialist`,
-`database-tuning-specialist`, `proxmox-specialist`, `shell-python-specialist`
-e `docker-kubernetes-specialist`) não são instalados por padrão e não alteram os sete
-agentes centrais ou o roteamento Flash/Pro. Para incluir skills, conhecimento e evals,
+`database-tuning-specialist`, `proxmox-specialist`, `shell-python-specialist`,
+`docker-kubernetes-specialist` e `frontend-specialist`) não são instalados por padrão e não alteram os sete
+agentes centrais ou o roteamento Hydrogen/Neon/Carbon. Para incluir skills, conhecimento e evals,
 use as opções explícitas junto à aplicação:
 
 ```bash
 ./scripts/install.sh --target "/caminho/do/projeto" --with-ansible-specialist --apply
+./scripts/install.sh --target "/caminho/do/projeto" --with-frontend-specialist --apply
 ./scripts/install.sh --target "/caminho/do/projeto" --with-all-specialists --apply
 ```
 
-No PowerShell, use `-WithZabbixSpecialist`, `-WithGrafanaSpecialist`, `-WithAnsibleSpecialist`, `-WithLokiSpecialist`, `-WithPrometheusSpecialist`, `-WithNetopsSpecialist`, `-WithSreSpecialist` (alias `-with-sre-incident-specialist`), `-WithDbTuningSpecialist` (alias `-with-database-tuning-specialist`), `-WithProxmoxSpecialist`, `-WithShellPythonSpecialist`, `-WithDockerKubernetesSpecialist` ou `-WithAllSpecialists`, sempre com `-Apply`.
+No PowerShell, use `-WithZabbixSpecialist`, `-WithGrafanaSpecialist`, `-WithAnsibleSpecialist`, `-WithLokiSpecialist`, `-WithPrometheusSpecialist`, `-WithNetopsSpecialist`, `-WithSreSpecialist` (alias `-with-sre-incident-specialist`), `-WithDbTuningSpecialist` (alias `-with-database-tuning-specialist`), `-WithProxmoxSpecialist`, `-WithShellPythonSpecialist`, `-WithDockerKubernetesSpecialist`, `-WithFrontendSpecialist` (alias `-with-frontend-specialist` / `-with-ux-ui-specialist`) ou `-WithAllSpecialists`, sempre com `-Apply`.
 Sem as opções, nenhum arquivo de especialista é criado; auditoria e recusa de conflitos permanecem iguais.
 
 Os especialistas `zabbix-specialist` e `grafana-specialist` incluem o guia `infra-rag.md`, para consultar, de forma opcional, não bloqueante e somente leitura, um índice local do projeto separado `infra-rag` via `rag-query`. O guia `infra-rag.md` é opcional e não bloqueante: sem ele, o especialista segue normalmente. Suas regras são instruções ao modelo, não imposição técnica; os controles de implantação estão na documentação do próprio `infra-rag`. Não foi testado com um agente real.
 
-A auditoria não escreve; a aplicação cria somente arquivos novos e recusa conflitos e links simbólicos. Depois faça a ativação descrita acima. Principal sugerido: Pro selecionado explicitamente com `/model`; o pacote não altera a seleção da sessão.
+A auditoria não escreve; a aplicação cria somente arquivos novos e recusa conflitos e links simbólicos. Depois faça a ativação descrita acima. Principal sugerido: Neon ou Carbon selecionado explicitamente com `/model`; o pacote não altera a seleção da sessão.
 
 Uma vez que o destino seja normalizado lexicalmente (`.`, `..`, `//`; só `~` e `~/...` expandem para o HOME), um alvo que resolva para o próprio HOME é tratado como global. Por desenho, o instalador recusa qualquer alvo cujo caminho informado atravesse um link simbólico, inclusive um `$HOME` sob um link (por exemplo `/home -> /var/home`); informe o caminho físico. Divergências conhecidas entre `install.sh` e `install.ps1`: link de diretório dentro do payload é detectado de forma diferente no Windows PowerShell 5.1 e no PowerShell 7, e um link pendente no destino só é tratado de forma garantida pelo `install.sh`.
 

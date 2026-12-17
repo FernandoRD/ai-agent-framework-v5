@@ -10,7 +10,7 @@ Safe automation and version control for Grafana 12, dashboards, datasources, and
   2. Export the complete current JSON model to a timestamped backup before applying changes.
   3. Validate JSON schema compatibility outside production (staging Grafana or test folder).
   4. Ensure rollback plan: re-importing previous version payload or using Grafana's built-in dashboard version history (`/api/dashboards/uid/:uid/versions`).
-- **Floor Requirement**: Automated provisioning, datasource modifications, or batch dashboard overwrites require at least the framework's Pro tier (or Terra/Sonnet equivalent) with an explicit approval gate.
+- **Floor Requirement**: Automated provisioning, datasource modifications, or batch dashboard overwrites require at least the framework's Sonnet tier with an explicit approval gate.
 
 ## 2. Grafana HTTP API Automation
 

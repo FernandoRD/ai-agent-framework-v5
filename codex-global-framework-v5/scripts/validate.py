@@ -95,12 +95,12 @@ ENV.pop("CODEX_HOME", None); ENV.pop("SKILLS_HOME", None)
 def run(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env=kw.pop("env", ENV), **kw)
 
-def snapshot(*roots: Path) -> dict[str, str]:
+def snapshot(*roots: Path, with_backups: bool = False) -> dict[str, str]:
     out = {}
     for root in roots:
         if root.exists():
             for p in sorted(root.rglob("*")):
-                if p.is_file() and "backups" not in p.relative_to(root).parts:
+                if p.is_file() and (with_backups or "backups" not in p.relative_to(root).parts):
                     out[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
 
@@ -181,6 +181,29 @@ def exercise(label: str, install, uninstall, win_expected: bool = False) -> None
             check(r.returncode != 0, f"{label}: divergent Skill did not abort ({extra or 'apply'})")
             check(snapshot(codex, skills) == before, f"{label}: divergent Skill run mutated files ({extra or 'apply'})")
             check(sorted((codex / "backups").iterdir()) == backups, f"{label}: divergent Skill run created a backup")
+        (skills / "code-review" / "SKILL.md").write_text("divergent\n", encoding="utf-8")
+        out = r.stdout + r.stderr
+        check("--on-conflict" in out.replace("-OnConflict ", "--on-conflict") and "merge manually" not in out, f"{label}: conflict hint missing: {out[-300:]}")
+        # --on-conflict: keep leaves the divergent Skill; audit never writes; backup replaces it and preserves the old copy
+        r = install(codex, skills, "--on-conflict=keep")
+        check(r.returncode == 0 and (skills / "code-review" / "SKILL.md").read_text() == "divergent\n" and "Kept (differs from v5)" in r.stdout, f"{label}: --on-conflict=keep: {r.stdout}{r.stderr}")
+        before = snapshot(codex, skills, with_backups=True)
+        r = install(codex, skills, "--audit", "--on-conflict=backup")
+        check(r.returncode == 0 and "Replace (backup to" in r.stdout and snapshot(codex, skills, with_backups=True) == before, f"{label}: audit + backup wrote or failed: {r.stdout}{r.stderr}")
+        r = install(codex, skills, "--on-conflict=bogus")
+        check(r.returncode != 0 and snapshot(codex, skills, with_backups=True) == before, f"{label}: invalid --on-conflict accepted")
+        r = install(codex, skills, "--on-conflict=backup")
+        old = list((codex / "backups").glob("framework-v5-*/replaced/skills/code-review/SKILL.md"))
+        check(r.returncode == 0 and (skills / "code-review" / "SKILL.md").read_text(encoding="utf-8") == (ROOT / ".agents/skills/code-review/SKILL.md").read_text(encoding="utf-8")
+              and len(old) == 1 and old[0].read_text() == "divergent\n", f"{label}: --on-conflict=backup: {r.stdout}{r.stderr}")
+        # a Skill that is a link is never resolvable
+        shutil.rmtree(skills / "code-review"); (skills / "code-review").symlink_to(skills / "security-review")
+        before = snapshot(codex, skills)
+        r = install(codex, skills, "--on-conflict=backup")
+        check(r.returncode != 0 and "link" in (r.stdout + r.stderr) and snapshot(codex, skills) == before, f"{label}: Skill link accepted with backup")
+        (skills / "code-review").unlink()
+        r = install(codex, skills)
+        check(r.returncode == 0, f"{label}: restore Skill failed: {r.stdout}{r.stderr}")
         (skills / "code-review" / "SKILL.md").write_text((ROOT / ".agents/skills/code-review/SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
         # invalid or unexpected hooks.json: abort before any mutation (same in both installers)
         hp = codex / "hooks.json"
@@ -276,6 +299,94 @@ def make_sh(env=ENV):
 sh_install, sh_uninstall, sh_diagnose = make_sh()
 exercise("install.sh", sh_install, sh_uninstall)
 
+# optional-package conflicts (project mode) and the interactive prompt (bash only)
+with tempfile.TemporaryDirectory() as tmp:
+    proj = Path(tmp) / "p"; proj.mkdir(); ch = Path(tmp) / "ch"
+    def proj_install(*extra):
+        return run(["bash", ROOT / "scripts" / "install.sh", "--target", proj, "--codex-home", ch, "--with-zabbix-specialist", *extra])
+    check(proj_install().returncode == 0, "project optional install failed")
+    opt = proj / ".agents" / "skills" / "zabbix-specialist" / "SKILL.md"
+    check(opt.is_file(), "zabbix optional SKILL.md not installed in project")
+    good = opt.read_text(encoding="utf-8")
+    opt.write_text("mine\n", encoding="utf-8")
+    r = proj_install()
+    check(r.returncode != 0 and opt.read_text() == "mine\n" and "--on-conflict" in r.stderr, f"optional conflict default not a clean abort: {r.stderr}")
+    r = proj_install("--on-conflict", "keep")
+    check(r.returncode == 0 and opt.read_text() == "mine\n", f"optional keep: {r.stdout}{r.stderr}")
+    r = proj_install("--on-conflict=backup")
+    saved = list((ch / "backups").glob("framework-v5-*/replaced/optional/**/SKILL.md"))
+    check(r.returncode == 0 and opt.read_text(encoding="utf-8") == good and len(saved) == 1 and saved[0].read_text() == "mine\n", f"optional backup: {r.stdout}{r.stderr}")
+    # interactive prompt, pty-driven (skipped cleanly without pty)
+    try:
+        import pty, select, signal
+    except ImportError:
+        pty = None
+    def pty_run(args, steps):
+        """Run args on a pty; for the i-th prompt ('> ') send steps[i] (bytes, or a callable returning bytes)."""
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe("bash", ["bash", *map(str, args)], ENV)
+        buf = b""; sent = 0; timed_out = False
+        while True:
+            if select.select([fd], [], [], 30)[0] == []:
+                timed_out = True; os.kill(pid, signal.SIGKILL); break
+            try: chunk = os.read(fd, 4096)
+            except OSError: break
+            if not chunk: break
+            buf += chunk
+            while sent < len(steps) and buf.count(b"> ") > sent:
+                step = steps[sent]; os.write(fd, step() if callable(step) else step); sent += 1
+        _, status = os.waitpid(pid, 0)
+        return os.waitstatus_to_exitcode(status), buf.decode(errors="replace"), sent, timed_out
+    if pty:
+        ib = lambda c, sk, *a: [ROOT / "scripts" / "install.sh", "--codex-home", c, "--skills-home", sk, "--no-hook", *a]
+        def two_conflicts(base):
+            codex, skills = base / "c", base / "s"
+            for n in ("security-review", "code-review"):
+                (skills / n).mkdir(parents=True); (skills / n / "SKILL.md").write_text("mine\n")
+            return codex, skills
+        cur = lambda sk, n: (sk / n / "SKILL.md").read_text(encoding="utf-8")
+        v5 = lambda n: (ROOT / ".agents/skills" / n / "SKILL.md").read_text(encoding="utf-8")
+        # 'b' once: one Skill replaced, old copy in backups
+        with tempfile.TemporaryDirectory() as t2:
+            codex, skills = two_conflicts(Path(t2))
+            rc, out, n, to = pty_run(ib(codex, skills), [b"b\n", b"k\n"])
+            check(rc == 0 and not to and cur(skills, "security-review") == v5("security-review") and cur(skills, "code-review") == "mine\n"
+                  and len(list((codex / "backups").glob("framework-v5-*/replaced/skills/security-review/SKILL.md"))) == 1, f"interactive b/k failed: rc={rc} {out[-300:]!r}")
+        # 'B' applies to all remaining: a single prompt
+        with tempfile.TemporaryDirectory() as t2:
+            codex, skills = two_conflicts(Path(t2))
+            rc, out, n, to = pty_run(ib(codex, skills), [b"B\n"])
+            check(rc == 0 and n == 1 and all(cur(skills, x) == v5(x) for x in ("security-review", "code-review")), f"interactive B failed: rc={rc} n={n} {out[-300:]!r}")
+        # 'a' aborts for all remaining (single prompt), nothing written; EOF likewise
+        for label2, step in (("a", b"a\n"), ("EOF", b"\x04")):
+            with tempfile.TemporaryDirectory() as t2:
+                codex, skills = two_conflicts(Path(t2))
+                rc, out, n, to = pty_run(ib(codex, skills), [step])
+                check(rc != 0 and not to and n == 1 and not codex.exists() and cur(skills, "code-review") == "mine\n", f"interactive {label2} was not a clean single-prompt abort: rc={rc} n={n} {out[-300:]!r}")
+        # apply-time recheck: item 1 answered 'b', then modified while prompt 2 is open -> exit 1, nothing mutated
+        with tempfile.TemporaryDirectory() as t2:
+            codex, skills = two_conflicts(Path(t2))
+            def tamper():
+                (skills / "security-review" / "SKILL.md").write_text("changed meanwhile\n"); return b"b\n"
+            rc, out, n, to = pty_run(ib(codex, skills), [b"b\n", tamper])
+            check(rc == 1 and "Changed after planning" in out and cur(skills, "security-review") == "changed meanwhile\n" and cur(skills, "code-review") == "mine\n"
+                  and not (codex / "AGENTS.md").exists() and not list(codex.rglob("replaced/**/SKILL.md")), f"apply-time recheck failed: rc={rc} {out[-300:]!r}")
+        # optional-file conflict in project mode prompts too (fd 3 fix)
+        with tempfile.TemporaryDirectory() as t2:
+            proj = Path(t2) / "p"; proj.mkdir(); ch = Path(t2) / "ch"
+            pa = [ROOT / "scripts" / "install.sh", "--target", proj, "--codex-home", ch, "--with-zabbix-specialist"]
+            check(run(["bash", *pa]).returncode == 0, "project optional pre-install failed")
+            o = proj / ".agents" / "skills" / "zabbix-specialist" / "SKILL.md"; good = o.read_text(encoding="utf-8")
+            o.write_text("mine\n")
+            rc, out, n, to = pty_run(pa, [b"b\n"])
+            check(rc == 0 and n == 1 and o.read_text(encoding="utf-8") == good and len(list((ch / "backups").glob("framework-v5-*/replaced/optional/**/SKILL.md"))) == 1, f"interactive optional conflict failed: rc={rc} n={n} {out[-300:]!r}")
+    # explicit empty value and mixed case
+    r = run(["bash", ROOT / "scripts" / "install.sh", "--on-conflict=", "--audit-only"])
+    check(r.returncode != 0, "empty --on-conflict= accepted")
+    r = run(["bash", ROOT / "scripts" / "install.sh", "--on-conflict=KEEP", "--audit-only", "--codex-home", Path(tmp) / "x", "--skills-home", Path(tmp) / "y"])
+    check(r.returncode == 0, f"--on-conflict=KEEP rejected: {r.stderr}")
+
 # jq branch: PATH with only the needed tools (no python3, no python) plus jq
 def tool_dir(tmp: Path, names) -> dict:
     tmp.mkdir(parents=True, exist_ok=True)
@@ -284,7 +395,7 @@ def tool_dir(tmp: Path, names) -> dict:
         if src and not (tmp / n).exists(): (tmp / n).symlink_to(src)
     return {**ENV, "PATH": str(tmp)}
 
-BASE_TOOLS = ("bash sh dirname basename cat awk grep sed find sort diff cp mv mkdir rm rmdir cmp date cut ls chmod realpath tr head tail wc touch ln stat readlink env").split()
+BASE_TOOLS = ("sha256sum xargs bash sh dirname basename cat awk grep sed find sort diff cp mv mkdir rm rmdir cmp date cut ls chmod realpath tr head tail wc touch ln stat readlink env").split()
 if shutil.which("jq"):
     with tempfile.TemporaryDirectory() as tools:
         JQ_ENV = tool_dir(Path(tools) / "jq", (*BASE_TOOLS, "jq"))
@@ -390,6 +501,7 @@ if pwsh:
         if "--audit" in extra: args.append("-AuditOnly")
         if "--all" in extra: args.append("-WithAllSpecialists")
         if "--no-hook" in extra: args.append("-NoHook")
+        args += ["-OnConflict", a.split("=", 1)[1]] if (a := next((x for x in extra if x.startswith("--on-conflict=")), None)) else []
         return run([pwsh, "-NoProfile", "-File", ROOT / "scripts" / "install.ps1", "-CodexHome", codex, "-SkillsHome", skills, *args])
     def ps_uninstall(codex, skills):
         return run([pwsh, "-NoProfile", "-File", ROOT / "scripts" / "uninstall.ps1", "-CodexHome", codex, "-SkillsHome", skills])

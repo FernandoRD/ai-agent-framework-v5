@@ -42,7 +42,11 @@ No Windows (PowerShell):
 .\scripts\install.ps1 -Global -Apply
 ```
 
-O primeiro comando apenas audita. O instalador recusa arquivos existentes diferentes e links simbólicos, sem sobrescrever configurações. Arquivos idênticos são preservados. Para atualizar uma instalação conflitante, compare e mescle manualmente antes de repetir.
+O primeiro comando apenas audita. O instalador aborta por padrão ao encontrar arquivos existentes diferentes e recusa links simbólicos, sem sobrescrever configurações. Arquivos idênticos são preservados. Conflito resolvível (arquivo existente com conteúdo diferente) pode ser resolvido com `--on-conflict=keep` (mantém o arquivo existente e instala o restante) ou `--on-conflict=backup` (renomeia o existente para `<arquivo>.bak-<AAAAmmddHHMMSS>` e só então cria o arquivo v5; no PowerShell, `-OnConflict keep|backup`). Com `--apply` em terminal interativo e sem a opção, o instalador pergunta por conflito. Links simbólicos e destinos não regulares continuam sempre recusados. Exemplo:
+
+```sh
+./scripts/install.sh --target /caminho/do/projeto --apply --on-conflict=backup
+```
 
 Uma vez que o destino seja normalizado lexicalmente (`.`, `..`, `//`; só `~` e `~/...` expandem para o HOME), um alvo que resolva para o próprio HOME é tratado como global. Por desenho, o instalador recusa qualquer alvo cujo caminho informado atravesse um link simbólico, inclusive um `$HOME` sob um link (por exemplo `/home -> /var/home`); informe o caminho físico. Divergências conhecidas entre `install.sh` e `install.ps1`: link de diretório dentro do payload é detectado de forma diferente no Windows PowerShell 5.1 e no PowerShell 7, e um link pendente no destino só é tratado de forma garantida pelo `install.sh`.
 

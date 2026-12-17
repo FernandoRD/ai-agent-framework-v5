@@ -14,6 +14,8 @@ param(
     [switch]$ShareWindowsCodexHome,
     [switch]$NoHook,
     [switch]$AuditOnly,
+    [ValidateSet("abort", "keep", "backup")]
+    [string]$OnConflict,
     [Alias("with-zabbix-specialist")]
     [switch]$WithZabbixSpecialist,
     [Alias("with-grafana-specialist")]
@@ -54,6 +56,7 @@ Opções gerais:
   -ShareWindowsCodexHome     Compartilha a configuração do Windows com o WSL
   -NoHook                    Não instala o hook de roteamento obrigatório
   -AuditOnly                 Apenas audita (não altera arquivos); sem ele, aplica
+  -OnConflict <acao>         Conflitos de Skill/arquivo opcional: abort | keep | backup
   -Help, -h, -?              Exibe esta mensagem de ajuda
 
 Especialistas de domínio opcionais:
@@ -92,6 +95,7 @@ if ($ShareWindowsCodexHome) {
 }
 $hookArg = if ($NoHook) { " --no-hook" } else { "" }
 $auditArg = if ($AuditOnly) { " --audit-only" } else { "" }
+$conflictArg = if ($OnConflict) { " --on-conflict=$OnConflict" } else { "" }
 $specArgs = ""
 if ($WithZabbixSpecialist -or $WithAllSpecialists) { $specArgs += " --with-zabbix-specialist" }
 if ($WithGrafanaSpecialist -or $WithAllSpecialists) { $specArgs += " --with-grafana-specialist" }
@@ -105,6 +109,6 @@ if ($WithProxmoxSpecialist -or $WithAllSpecialists) { $specArgs += " --with-prox
 if ($WithShellPythonSpecialist -or $WithAllSpecialists) { $specArgs += " --with-shell-python-specialist" }
 if ($WithDockerKubernetesSpecialist -or $WithAllSpecialists) { $specArgs += " --with-docker-kubernetes-specialist" }
 if ($WithUxUiFrontendSpecialist -or $WithAllSpecialists) { $specArgs += " --with-ux-ui-frontend-specialist" }
-$command = "$prefix cd '$linuxPackageDir' && bash ./scripts/install.sh$hookArg$auditArg$specArgs"
+$command = "$prefix cd '$linuxPackageDir' && bash ./scripts/install.sh$hookArg$auditArg$conflictArg$specArgs"
 & wsl.exe -d $Distro -- bash -lc $command
 if ($LASTEXITCODE -ne 0) { throw "WSL installation failed with exit code $LASTEXITCODE." }

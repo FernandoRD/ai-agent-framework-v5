@@ -10,6 +10,9 @@
     Realiza a instalação no perfil global do usuário.
 .PARAMETER Apply
     Aplica as alterações no disco (padrão é apenas auditoria).
+.PARAMETER OnConflict
+    Resolução de arquivos existentes com conteúdo diferente: abort, keep ou backup.
+    Sem esta opção, -Apply em terminal interativo pergunta por arquivo; caso contrário aborta.
 .PARAMETER WithZabbixSpecialist
     Instala a extensão opcional Zabbix Specialist.
 .PARAMETER WithGrafanaSpecialist
@@ -46,6 +49,10 @@ param(
     [switch]$Global,
 
     [switch]$Apply,
+
+    [Alias("on-conflict")]
+    [ValidateSet("abort", "keep", "backup")]
+    [string]$OnConflict,
 
     [Alias("with-zabbix-specialist")]
     [switch]$WithZabbixSpecialist,
@@ -97,6 +104,11 @@ Opções gerais:
   -Target <caminho>   Diretório de destino (instalação por projeto)
   -Global, -g         Instalação no ambiente global do usuário
   -Apply              Aplica as alterações no disco (padrão é apenas auditoria)
+  -OnConflict <acao>  Resolução de arquivos existentes com conteúdo diferente:
+                      abort (padrão sem terminal interativo), keep (preserva o
+                      existente) ou backup (move o existente para
+                      <arquivo>.bak-<data> e instala o do pacote). Com -Apply
+                      em terminal interativo, e sem esta opção, pergunta por arquivo
   -Help, -h, -?       Exibe esta mensagem de ajuda
 
 Especialistas de domínio opcionais:
@@ -235,6 +247,50 @@ if (Test-PathForSymlinks $targetPath) {
 $errors = @()
 $pendingSources = @()
 $pendingDests = @()
+$pendingHashes = @()   # não vazio: destino existente a mover para backup
+$keptCount = 0
+$conflictErrors = 0
+$sticky = $null
+
+$interactive = (-not $OnConflict) -and $Apply -and (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)
+
+function Show-ConflictDiff([string]$Dest, [string]$Src) {
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        & git --no-pager diff --no-index -- $Dest $Src | Out-Host
+        return
+    }
+    $d = @(Get-Content -LiteralPath $Dest)
+    $n = @(Get-Content -LiteralPath $Src)
+    if ($d.Count -eq 0 -and $n.Count -eq 0) { return }
+    if ($d.Count -eq 0) { $n | ForEach-Object { "=> $_" } | Out-Host; return }
+    if ($n.Count -eq 0) { $d | ForEach-Object { "<= $_" } | Out-Host; return }
+    Compare-Object $d $n | Format-Table | Out-Host
+}
+
+# Returns keep|backup|abort for a conflicting regular file.
+function Get-ConflictChoice([string]$Src, [string]$Dest) {
+    if ($OnConflict) { return $OnConflict }
+    if (-not $interactive) { return 'abort' }
+    if ($script:sticky) { return $script:sticky }
+    Write-Host "Conflito: $Dest"
+    while ($true) {
+        Write-Host "[m] manter existente  [b] substituir com backup  [d] mostrar diff  [a] abortar   (M/B = aplicar a todos os restantes)"
+        [Console]::Out.Write('> ')
+        $ans = [Console]::In.ReadLine()
+        if ($null -eq $ans) { $script:sticky = 'abort'; return 'abort' }
+        $ans = $ans.Trim()
+        switch -CaseSensitive ($ans) {
+            'm' { return 'keep' }
+            'b' { return 'backup' }
+            'M' { $script:sticky = 'keep'; return 'keep' }
+            'B' { $script:sticky = 'backup'; return 'backup' }
+            'a' { $script:sticky = 'abort'; return 'abort' }
+            'A' { $script:sticky = 'abort'; return 'abort' }
+            { $_ -ceq 'd' -or $_ -ceq 'D' } { Show-ConflictDiff $Dest $Src | Out-Null }
+            default { Write-Host "Opção inválida." }
+        }
+    }
+}
 
 foreach ($dir in $payloadDirs) {
     $files = Get-ChildItem -LiteralPath $dir -Recurse -File -Force | Sort-Object FullName
@@ -271,13 +327,29 @@ foreach ($dir in $payloadDirs) {
             $srcHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
             $destHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
             if ($srcHash -ne $destHash) {
-                $errors += "Conflito, preservar e mesclar manualmente: $dest"
+                switch (Get-ConflictChoice $file.FullName $dest) {
+                    'keep' {
+                        $keptCount++
+                        Write-Host "MANTER (conflito; existente preservado) $dest"
+                    }
+                    'backup' {
+                        $pendingSources += $file.FullName
+                        $pendingDests += $dest
+                        $pendingHashes += $destHash
+                        Write-Host "SUBSTITUIR (backup em $dest.bak-<data>) $dest"
+                    }
+                    default {
+                        $conflictErrors++
+                        $errors += "Conflito (conteúdo diferente): $dest"
+                    }
+                }
             } else {
                 Write-Host "IDÊNTICO $dest"
             }
         } else {
             $pendingSources += $file.FullName
             $pendingDests += $dest
+            $pendingHashes += ''
             Write-Host "CRIAR $dest"
         }
     }
@@ -285,37 +357,85 @@ foreach ($dir in $payloadDirs) {
 
 if ($errors.Count -gt 0) {
     foreach ($err in $errors) { Write-Host $err }
+    if ($conflictErrors -gt 0) {
+        if ($OnConflict -eq 'abort') {
+            Write-Host "Para resolver: use -OnConflict keep|backup."
+        } else {
+            Write-Host "Para resolver: rode com -Apply em um terminal interativo, ou use -OnConflict keep|backup."
+        }
+    }
     exit 1
 }
 
 if (-not $Apply) {
-    Write-Host "Auditoria: $($pendingSources.Count) arquivo(s) novo(s); nenhuma alteração."
+    Write-Host "Auditoria: $($pendingSources.Count) arquivo(s) a gravar, $keptCount mantido(s) em conflito; nenhuma alteração."
     exit 0
 }
 
-for ($i = 0; $i -lt $pendingSources.Count; $i++) {
-    $src = $pendingSources[$i]
-    $dest = $pendingDests[$i]
+$backups = @()
+$stamp = Get-Date -Format 'yyyyMMddHHmmss'
+try {
+    for ($i = 0; $i -lt $pendingSources.Count; $i++) {
+        $src = $pendingSources[$i]
+        $dest = $pendingDests[$i]
 
-    if (Test-PathForSymlinks $dest) {
-        throw "Destino tornou-se link; instalação interrompida: $dest"
-    }
+        if (Test-PathForSymlinks $dest) {
+            throw "Destino tornou-se link; instalação interrompida: $dest"
+        }
 
-    $destDir = Split-Path -Parent $dest
-    if (-not (Test-Path -LiteralPath $destDir)) {
-        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-    }
+        if ($pendingHashes[$i]) {
+            $item = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+            if ($null -eq $item -or $item.PSIsContainer -or (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) -or
+                (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne $pendingHashes[$i]) {
+                $why = if ($backups.Count -gt 0) { "este arquivo não foi sobrescrito" } else { "nada foi sobrescrito" }
+                [Console]::Error.WriteLine("Falha: $dest mudou após a auditoria; $why.")
+                exit 1
+            }
+            $bak = "$dest.bak-$stamp"
+            $n = 0
+            while (Test-Path -LiteralPath $bak) { $n++; $bak = "$dest.bak-$stamp-$n" }
+            try { [IO.File]::Move($dest, $bak) } catch { throw "Falha ao mover $dest para backup; instalação interrompida." }
+            $backups += $bak
+        }
 
-    $fileStream = $null
-    try {
-        $sourceBytes = [IO.File]::ReadAllBytes($src)
-        $fileStream = New-Object IO.FileStream($dest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        $fileStream.Write($sourceBytes, 0, $sourceBytes.Length)
-    } catch {
-        throw "Falha ao criar arquivo (conflito ou erro de gravação): $dest"
-    } finally {
-        if ($fileStream -ne $null) { $fileStream.Dispose() }
+        $destDir = Split-Path -Parent $dest
+        if (-not (Test-Path -LiteralPath $destDir)) {
+            New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+        }
+
+        $fileStream = $null
+        $failed = $false
+        try {
+            $sourceBytes = [IO.File]::ReadAllBytes($src)
+            $fileStream = New-Object IO.FileStream($dest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            $fileStream.Write($sourceBytes, 0, $sourceBytes.Length)
+        } catch {
+            $failed = $true
+        } finally {
+            if ($fileStream -ne $null) { $fileStream.Dispose() }
+        }
+        if ($failed) {
+            if ($pendingHashes[$i]) {
+                # shortcut: só restaura se o destino não existe; um destino parcial nosso fica, com o original em $bak
+                if (-not (Test-Path -LiteralPath $dest)) {
+                    [IO.File]::Move($bak, $dest)
+                    $backups = @($backups | Select-Object -SkipLast 1)
+                    throw "Falha ao criar arquivo; original restaurado: $dest"
+                }
+                throw "Falha ao criar arquivo: $dest; original preservado em $bak"
+            }
+            throw "Falha ao criar arquivo (conflito ou erro de gravação): $dest"
+        }
     }
+} finally {
+    foreach ($b in $backups) { Write-Host "Backup: $b" }
 }
 
-Write-Host "Instalados $($pendingSources.Count) arquivo(s). Configurações existentes preservadas."
+$msg = "Instalados $($pendingSources.Count) arquivo(s)"
+if ($keptCount -gt 0 -or $backups.Count -gt 0) {
+    $msg += "; $keptCount mantido(s) em conflito; $($backups.Count) substituído(s) com backup."
+} else {
+    $msg += "."
+}
+if ($backups.Count -eq 0) { $msg += " Configurações existentes preservadas." }
+Write-Host $msg

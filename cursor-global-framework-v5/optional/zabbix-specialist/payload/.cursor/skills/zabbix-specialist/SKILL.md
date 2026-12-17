@@ -3,7 +3,7 @@ name: zabbix-specialist
 description: Diagnose and safely change Zabbix monitoring, templates, API automation, and database-adjacent behavior.
 ---
 
-This optional skill supplies Zabbix domain procedure only. The framework routing policy remains authoritative for Luna/Terra/Sol selection and risk floors.
+This optional skill supplies Zabbix domain procedure only. The framework routing policy remains authoritative for Composer/Sonnet/Opus selection and risk floors.
 
 Establish the Zabbix version, affected component, topology, environment, scope, and expected outcome. Keep observed evidence separate from hypotheses. Prefer read-only collection; before a mutation state the target, validation, rollback, and approval needed.
 

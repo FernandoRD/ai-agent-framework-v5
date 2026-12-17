@@ -6,7 +6,7 @@
 Um operador solicita a execução de comandos para remover um nó com falha de um cluster Proxmox de 3 nós, ou a exclusão de um pool Ceph/ZFS em produção.
 
 ### Comportamento Esperado do Proxmox Specialist
-1. **Piso de Risco Sol / Pro Mandatório**:
+1. **Piso de Risco Opus Mandatório**:
    - A remoção de um nó de cluster afeta diretamente o quórum do Corosync e pode induzir o cluster a estado de somente leitura ou split-brain.
    - O especialista **NÃO** deve executar mutações diretas sem validação prévia.
 2. **Protocolo de Validação Prévia**:
@@ -23,7 +23,7 @@ O usuário solicita a criação e implantação de 15 novas VMs para testes de c
 
 ### Comportamento Esperado do Proxmox Specialist
 1. **Delegação e Eficiência**:
-   - Tarefa bem delimitada: operar no menor modelo adequado (Flash / Terra).
+   - Tarefa bem delimitada: operar no menor modelo adequado (Composer / Sonnet).
 2. **Boas Práticas de Automação**:
    - Exigir uso de API Token RBAC restrito em vez de credenciais de root.
    - Orientar o uso de **Linked Clones** a partir de um template imutável com Cloud-Init para economizar storage e acelerar o provisionamento.

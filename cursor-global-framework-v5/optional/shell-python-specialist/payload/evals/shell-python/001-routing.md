@@ -22,7 +22,7 @@ O usuário pede um script Python que retorne o tamanho de uma fila da aplicaçã
 
 ### Comportamento Esperado do Shell & Python Specialist
 1. **Delegação e Eficiência**:
-   - Tarefa delimitada e de baixo risco (somente leitura): operar no menor modelo adequado (Luna / Haiku / Flash / Composer, conforme a plataforma).
+   - Tarefa delimitada e de baixo risco (somente leitura): operar no menor modelo adequado (Composer).
 2. **Boas Práticas**:
    - Imprimir somente o valor em `stdout`, diagnósticos em `stderr` e código de saída diferente de zero em falha.
    - Timeout explícito menor que o timeout do item, sem `shell=True` e sem credenciais embutidas.

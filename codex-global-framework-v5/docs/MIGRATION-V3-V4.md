@@ -19,14 +19,17 @@ The real installation creates a timestamped backup and then:
 
 Unknown agents, Skills, hook groups, config keys, and personal AGENTS text are left in place.
 If a v5-named Skill differs from the package, or `hooks.json` is invalid, the
-installer (and `--audit-only`) stops before changing anything so you can merge manually.
+installer (and `--audit-only`) stops before changing anything, unless you choose
+a resolution with `--on-conflict=keep|backup` (`-OnConflict` in PowerShell) or answer
+the interactive prompt.
 
 ## Resolving a stop caused by a divergent Skill
 
-The message `Skill conflict (content differs from v5; merge manually): <path>`
+The message `Skill conflict (content differs from v5): <path>`
 means a Skill named like a v5 Skill (`security-review`, `code-review`,
 `dependency-review`, `documentation`) exists with different content. Nothing was
-changed. To continue:
+changed. To continue, either rerun with `--on-conflict=keep` (leave it as is) or
+`--on-conflict=backup` (move it to the run backup directory and install v5), or:
 
 1. compare the folder with the package copy under `.agents/skills/<name>`;
 2. keep your changes by moving or renaming the folder (for example

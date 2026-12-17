@@ -10,6 +10,7 @@ TARGET=""
 IS_GLOBAL=false
 APPLY=false
 UNINSTALL=false
+ON_CONFLICT=""
 OPTIONAL_SPECS=()
 ALL_KNOWN_SPECS=(
     "zabbix-specialist"
@@ -43,6 +44,12 @@ Opções gerais:
   --target <caminho>  Diretório de destino (instalação por projeto)
   --global, -g        Instalação no ambiente global do usuário
   --apply             Aplica as alterações no disco (padrão é auditoria)
+  --on-conflict <acao>
+                      Resolução de arquivos existentes com conteúdo diferente:
+                      abort (padrão sem terminal interativo), keep (preserva o
+                      existente) ou backup (move o existente para
+                      <arquivo>.bak-<data> e instala o do pacote). Com --apply
+                      em terminal interativo, e sem esta opção, pergunta por arquivo
   --uninstall         Remove os arquivos instalados por este pacote que estejam
                       intactos; arquivos modificados são preservados. Combine com
                       as mesmas opções de destino e especialistas e com --apply
@@ -102,6 +109,27 @@ while [ $# -gt 0 ]; do
         --uninstall)
             UNINSTALL=true
             shift
+            ;;
+        --on-conflict|--on-conflict=*)
+            if [ "$1" = "--on-conflict" ]; then
+                if [ $# -lt 2 ]; then
+                    echo "Erro: --on-conflict exige abort, keep ou backup." >&2
+                    usage 1
+                fi
+                ON_CONFLICT="$2"
+                shift 2
+            else
+                ON_CONFLICT="${1#--on-conflict=}"
+                shift
+            fi
+            ON_CONFLICT="$(printf '%s' "$ON_CONFLICT" | tr '[:upper:]' '[:lower:]')"
+            case "$ON_CONFLICT" in
+                abort|keep|backup) ;;
+                *)
+                    echo "Erro: valor inválido para --on-conflict: '$ON_CONFLICT' (use abort, keep ou backup)." >&2
+                    usage 1
+                    ;;
+            esac
             ;;
         --with-zabbix-specialist)
             add_specialist "zabbix-specialist"
@@ -170,6 +198,11 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$TARGET" ] && [ "$IS_GLOBAL" = false ]; then
+    usage 1
+fi
+
+if [ "$UNINSTALL" = true ] && [ -n "$ON_CONFLICT" ]; then
+    echo "Erro: --on-conflict não pode ser combinado com --uninstall." >&2
     usage 1
 fi
 
@@ -358,6 +391,47 @@ fi
 ERRORS=()
 PENDING_SOURCES=()
 PENDING_DESTS=()
+PENDING_HASHES=()   # não vazio: destino existente a mover para backup
+KEPT_COUNT=0
+CONFLICT_ERRORS=0
+STICKY=""
+
+INTERACTIVE=false
+if [ -z "$ON_CONFLICT" ] && [ "$APPLY" = true ] && [ -t 0 ] && [ -t 1 ]; then
+    INTERACTIVE=true
+    exec 3<&0   # o laço de varredura redireciona stdin; as respostas vêm do fd 3
+fi
+
+# Prints keep|backup|abort for a conflicting regular file.
+ask_conflict() {
+    local src="$1" dest="$2" ans
+    if [ -n "$ON_CONFLICT" ]; then CHOICE="$ON_CONFLICT"; return 0; fi
+    if [ "$INTERACTIVE" = false ]; then CHOICE=abort; return 0; fi
+    if [ -n "$STICKY" ]; then CHOICE="$STICKY"; return 0; fi
+    echo "Conflito: $dest"
+    while true; do
+        echo "[m] manter existente  [b] substituir com backup  [d] mostrar diff  [a] abortar   (M/B = aplicar a todos os restantes)"
+        printf '> '
+        if ! IFS= read -r ans <&3; then CHOICE=abort; STICKY=abort; return 0; fi
+        ans="${ans#"${ans%%[![:space:]]*}"}"
+        ans="${ans%"${ans##*[![:space:]]}"}"
+        case "$ans" in
+            m) CHOICE=keep; return 0 ;;
+            b) CHOICE=backup; return 0 ;;
+            M) CHOICE=keep; STICKY=keep; return 0 ;;
+            B) CHOICE=backup; STICKY=backup; return 0 ;;
+            a|A) CHOICE=abort; STICKY=abort; return 0 ;;
+            d|D)
+                if command -v diff >/dev/null 2>&1; then
+                    diff -u -- "$dest" "$src" || true
+                else
+                    echo "diff não disponível neste sistema."
+                fi
+                ;;
+            *) echo "Opção inválida." ;;
+        esac
+    done
+}
 
 for payload in "${PAYLOAD_DIRS[@]}"; do
     [ -d "$payload" ] || { echo "Pacote opcional não encontrado: $payload" >&2; exit 1; }
@@ -385,14 +459,33 @@ for payload in "${PAYLOAD_DIRS[@]}"; do
         fi
 
         if [ -e "$dest" ]; then
-            if [ ! -f "$dest" ] || ! cmp -s "$source_file" "$dest"; then
+            if [ ! -f "$dest" ]; then
                 ERRORS+=("Conflito, preservar e mesclar manualmente: $dest")
-            else
+            elif cmp -s "$source_file" "$dest"; then
                 echo "IDÊNTICO $dest"
+            else
+                ask_conflict "$source_file" "$dest"
+                case "$CHOICE" in
+                    keep)
+                        KEPT_COUNT=$((KEPT_COUNT + 1))
+                        echo "MANTER (conflito; existente preservado) $dest"
+                        ;;
+                    backup)
+                        PENDING_SOURCES+=("$source_file")
+                        PENDING_DESTS+=("$dest")
+                        PENDING_HASHES+=("$(sha256_of "$dest")")
+                        echo "SUBSTITUIR (backup em $dest.bak-<data>) $dest"
+                        ;;
+                    *)
+                        CONFLICT_ERRORS=$((CONFLICT_ERRORS + 1))
+                        ERRORS+=("Conflito (conteúdo diferente): $dest")
+                        ;;
+                esac
             fi
         else
             PENDING_SOURCES+=("$source_file")
             PENDING_DESTS+=("$dest")
+            PENDING_HASHES+=("")
             echo "CRIAR $dest"
         fi
     done < <(find "$payload" \( -type f -o -type l \) -print0 | sort -z)
@@ -402,15 +495,29 @@ if [ "${#ERRORS[@]}" -gt 0 ]; then
     for err in "${ERRORS[@]}"; do
         echo "$err"
     done
+    if [ "$CONFLICT_ERRORS" -gt 0 ]; then
+        if [ "$ON_CONFLICT" = abort ]; then
+            echo "Para resolver: use --on-conflict=keep|backup."
+        else
+            echo "Para resolver: rode com --apply em um terminal interativo, ou use --on-conflict=keep|backup."
+        fi
+    fi
     exit 1
 fi
 
 if [ "$APPLY" = false ]; then
-    echo "Auditoria: ${#PENDING_SOURCES[@]} arquivo(s) novo(s); nenhuma alteração."
+    echo "Auditoria: ${#PENDING_SOURCES[@]} arquivo(s) a gravar, $KEPT_COUNT mantido(s) em conflito; nenhuma alteração."
     exit 0
 fi
 
 # Apply changes with verification
+BACKUPS=()
+STAMP="$(date +%Y%m%d%H%M%S)"
+print_backups() {
+    local b
+    for b in ${BACKUPS[@]+"${BACKUPS[@]}"}; do echo "Backup: $b"; done
+}
+trap print_backups EXIT
 for i in "${!PENDING_SOURCES[@]}"; do
     src="${PENDING_SOURCES[$i]}"
     dest="${PENDING_DESTS[$i]}"
@@ -420,14 +527,56 @@ for i in "${!PENDING_SOURCES[@]}"; do
         exit 1
     fi
 
+    if [ -n "${PENDING_HASHES[$i]}" ]; then
+        if [ -L "$dest" ] || [ ! -f "$dest" ] || [ "$(sha256_of "$dest")" != "${PENDING_HASHES[$i]}" ]; then
+            if [ "${#BACKUPS[@]}" -gt 0 ]; then
+                echo "Falha: $dest mudou após a auditoria; este arquivo não foi sobrescrito." >&2
+            else
+                echo "Falha: $dest mudou após a auditoria; nada foi sobrescrito." >&2
+            fi
+            exit 1
+        fi
+        bak="$dest.bak-$STAMP"
+        n=0
+        while [ -e "$bak" ] || [ -L "$bak" ]; do
+            n=$((n + 1))
+            bak="$dest.bak-$STAMP-$n"
+        done
+        mv -n -- "$dest" "$bak"
+        if [ ! -f "$bak" ] || [ -e "$dest" ] || [ -L "$dest" ]; then
+            echo "Falha ao mover $dest para backup; instalação interrompida." >&2
+            exit 1
+        fi
+        BACKUPS+=("$bak")
+    fi
+
     dest_dir="$(dirname "$dest")"
     mkdir -p "$dest_dir"
 
     # Exclusive create: noclobber makes the redirect fail (O_EXCL) if dest exists
     if ! ( set -C; cat -- "$src" > "$dest" ); then
-        echo "Falha ao criar arquivo (conflito criado após a auditoria ou erro de gravação); nada foi sobrescrito: $dest" >&2
+        if [ -n "${PENDING_HASHES[$i]}" ]; then
+            # shortcut: só restaura se o destino não existe; um destino parcial nosso fica, com o original em $bak
+            if [ ! -e "$dest" ] && [ ! -L "$dest" ] && mv -n -- "$bak" "$dest" && [ -f "$dest" ] && [ ! -e "$bak" ]; then
+                unset 'BACKUPS[${#BACKUPS[@]}-1]'
+                echo "Falha ao criar arquivo; original restaurado: $dest" >&2
+            else
+                echo "Falha ao criar arquivo: $dest; original preservado em $bak" >&2
+            fi
+        else
+            echo "Falha ao criar arquivo (conflito criado após a auditoria ou erro de gravação); nada foi sobrescrito: $dest" >&2
+        fi
         exit 1
     fi
 done
 
-echo "Instalados ${#PENDING_SOURCES[@]} arquivo(s). Configurações existentes preservadas."
+msg="Instalados ${#PENDING_SOURCES[@]} arquivo(s)"
+if [ "$KEPT_COUNT" -gt 0 ] || [ "${#BACKUPS[@]}" -gt 0 ]; then
+    msg="$msg; $KEPT_COUNT mantido(s) em conflito; ${#BACKUPS[@]} substituído(s) com backup."
+else
+    msg="$msg."
+fi
+if [ "${#BACKUPS[@]}" -eq 0 ]; then
+    msg="$msg Configurações existentes preservadas."
+fi
+echo "$msg"

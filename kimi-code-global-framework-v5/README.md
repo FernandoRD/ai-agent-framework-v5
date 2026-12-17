@@ -164,6 +164,12 @@ No Linux/macOS (Bash ou Fish):
 python3 scripts/test_install.py  # testes do instalador (requer Python 3.10+; não é um instalador)
 ```
 
+Conflito resolvível (arquivo existente com conteúdo diferente) aborta por padrão, sem gravar nada. Escolha a resolução com `--on-conflict=keep` (mantém o arquivo existente e instala o restante) ou `--on-conflict=backup` (renomeia o existente para `<arquivo>.bak-<AAAAmmddHHMMSS>` e só então cria o arquivo v5; no PowerShell, `-OnConflict keep|backup`). Com `--apply` em terminal interativo e sem a opção, o instalador pergunta por conflito. Links simbólicos e destinos não regulares continuam sempre recusados. Exemplo:
+
+```sh
+./scripts/install.sh --target "/caminho/do/projeto" --apply --on-conflict=keep
+```
+
 No Windows (PowerShell):
 
 ```powershell
@@ -191,7 +197,7 @@ Sem as opções, nenhum arquivo de especialista é criado; auditoria e recusa de
 
 Os especialistas `zabbix-specialist` e `grafana-specialist` incluem o guia `infra-rag.md`, para consultar, de forma opcional, não bloqueante e somente leitura, um índice local do projeto separado `infra-rag` via `rag-query`. O guia `infra-rag.md` é opcional e não bloqueante: sem ele, o especialista segue normalmente. Suas regras são instruções ao modelo, não imposição técnica; os controles de implantação estão na documentação do próprio `infra-rag`. Não foi testado com um agente real.
 
-A auditoria não escreve; a aplicação cria somente arquivos novos e recusa conflitos e links simbólicos. Depois faça a ativação descrita acima. Principal sugerido: o modelo da faixa predominante do trabalho; o pacote não altera a seleção da sessão.
+A auditoria não escreve; a aplicação cria somente arquivos novos, aborta em conflito por padrão (ver `--on-conflict` na seção de instalação) e recusa links simbólicos. Depois faça a ativação descrita acima. Principal sugerido: o modelo da faixa predominante do trabalho; o pacote não altera a seleção da sessão.
 
 Uma vez que o destino seja normalizado lexicalmente (`.`, `..`, `//`; só `~` e `~/...` expandem para o HOME), um alvo que resolva para o próprio HOME é tratado como global. Por desenho, o instalador recusa qualquer alvo cujo caminho informado atravesse um link simbólico, inclusive um `$HOME` sob um link (por exemplo `/home -> /var/home`); informe o caminho físico. Divergências conhecidas entre `install.sh` e `install.ps1`: link de diretório dentro do payload é detectado de forma diferente no Windows PowerShell 5.1 e no PowerShell 7, e um link pendente no destino só é tratado de forma garantida pelo `install.sh`.
 

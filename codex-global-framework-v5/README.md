@@ -34,7 +34,8 @@ Routine, authorized publication of validated changes is a separate Luna unit: de
 - copies of the four v5 Skills under `<codex-home>/skills` (the legacy root):
   moved to the backup only when identical to the package or proven to belong
   to the framework. A divergent copy is kept and reported; a divergent copy of
-  a v5 Skill in the Skills home aborts the installation for manual merging.
+  a v5 Skill in the Skills home aborts the installation by default; see
+  "Conflict resolution" below.
   A Skills home that is the same directory as `<codex-home>/skills` (also
   through symlinks) is treated as the live root and never moved.
 
@@ -56,10 +57,45 @@ as a note. Optional specialist files and the hooks.json, `AGENTS.md` and
 The installer validates everything before applying: the complete plan is computed first and any conflict
 (divergent Skill, differing optional file, invalid `hooks.json`, unbalanced
 framework markers, missing `python3`/`jq` to merge an existing `hooks.json`)
-aborts before any file is changed. There is no rollback if the application
+aborts before any file is changed. The first two are resolvable conflicts
+(see below); the others always abort. There is no rollback if the application
 itself fails midway (for example a full disk); restore from the backup
 directory in that case. `--audit-only` reports the same conflicts and exits
-non-zero without writing to disk.
+non-zero without writing to disk, unless you pass `--on-conflict=keep|backup`:
+then it shows the planned resolution, exits 0 and still writes nothing.
+
+## Conflict resolution
+
+A resolvable conflict is a divergent v5 Skill directory or a divergent optional
+package file. By default the installer aborts before changing anything. Choose
+the resolution with `--on-conflict abort|keep|backup` (`-OnConflict` in
+PowerShell; `--on-conflict=<action>` is also accepted):
+
+- `keep`: the existing item is left untouched and the rest of the package is installed.
+- `backup`: the existing item is moved to the run backup directory
+  `$CODEX_HOME/backups/framework-v5-<timestamp>/` before the v5 item is installed.
+- `abort`: the default; nothing is written.
+
+Without the flag, an interactive terminal (not `--audit-only`) asks per conflict:
+`[k] keep existing  [b] replace with backup  [d] show diff  [a] abort`
+(`K`/`B` apply the choice to all remaining conflicts). Without a terminal and
+without the flag, the installer aborts.
+
+```bash
+./scripts/install.sh --on-conflict=backup
+```
+
+Links and unbalanced managed-block markers are never resolved this way; they always abort.
+
+Notes:
+
+- `keep` leaves a divergent v5 Skill in place, so `diagnose` may report it.
+- In project mode (`--target`), backups also go to `$CODEX_HOME/backups` (default
+  `~/.codex/backups`), not inside the project.
+- Backing up a Skill moves the whole directory, including any links inside it; a
+  Skill directory that is itself a link is still refused.
+- In PowerShell, backing up across volumes is refused while planning; use
+  `-OnConflict keep` or a `CodexHome` on the same volume as the item.
 
 ## Known limitations
 

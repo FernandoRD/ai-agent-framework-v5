@@ -1,6 +1,6 @@
-805abdfdd6288c550d0fe65e252857830c469ff2c6734de15f47fbc33a5258f2  ./README.md
+3ae6ff4bcc9a180dbb915d45e5f4ecfa0978e4bb0db3effbff9b500c45d6fabe  ./README.md
 3c3f7a653d9c234842885ccd36f0418c53e532d7a90763bfd5137ff1f58bb7b0  ./VALIDACAO.md
-f653a80c4a9d55f3207018874db8f2893a885a90e1a25645b79964fa9eb57005  ./VARIANTES-V5.md
+d563d34e85f5e2ebfea4d4616c1eb570114c8d33e8c27149de7d5eb5634ee6c3  ./VARIANTES-V5.md
 497c47571efe861851ee3eff60b879d620822aaff2eae05f71556e5f71b7ab3e  ./VERSION
 e0869bc5d674f6ed37de1bc68acc7bf73732d055c912b6dfbdbbb1a6b1bcec9c  ./optional/ansible-specialist/payload/.kimi-code/skills/ansible-specialist/SKILL.md
 dd504bfb4938e0017fe17501a9763103bdac96b72995a140be1f94a8f6b440e5  ./optional/ansible-specialist/payload/.kimi-code/skills/ansible-specialist/inventory-and-vault.md
@@ -96,6 +96,6 @@ ad8a98a35504a58e55e7d872acb168598578ba60dc9bf708afadcdeaaeefbb61  ./payload/.kim
 5985d7ce7512f2a069e4978b4310fcc71c651590979381538ea26afcabc7ca1c  ./payload/.kimi-code/agents/k3-specialist.md
 4fca745a7e77314497539097f011988b6381628651f14623c7af4560d0ba6dd6  ./payload/AGENTS.md
 64ff4cadb9644c24b31b43fa9e0a4200be4290fc7f3942accd10eb9f7bacd002  ./scripts/install.fish
-482e1f960e1680dfd53f7edc37626d47fe99660f21283ca98b70a25889abf2de  ./scripts/install.ps1
-e296b55b5825eeac154d8f601a3ce485a40056948973ef37f3f31f7e6c6401ab  ./scripts/install.sh
-8d043987415eded5f6216e0982eb8e15a4c6aa0c6799321081295f1befe1d0ac  ./scripts/test_install.py
+bc465bbcdfeb7884ffb48db53f172208b2a956ee700e76d73f0d176831c93010  ./scripts/install.ps1
+2a71a4672c4f08d3128696e28cebf869d256f3aff875b41048a90b0f82666f23  ./scripts/install.sh
+7d618cad40d08855e6dc4730c815a5ce6e0be74604469cd4c7db84702125cda5  ./scripts/test_install.py

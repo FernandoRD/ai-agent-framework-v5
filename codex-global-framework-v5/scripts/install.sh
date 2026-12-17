@@ -16,6 +16,9 @@ SKILLS_HOME="${SKILLS_HOME:-$HOME_DIR/.agents/skills}"
 NO_HOOK=false
 AUDIT_ONLY=false
 APPLY=false
+ON_CONFLICT=""
+ON_CONFLICT_GIVEN=false
+ALL_CHOICE=""
 OPTIONAL_SPECS=()
 ALL_KNOWN_SPECS=(
     "zabbix-specialist"
@@ -53,6 +56,8 @@ Opções gerais:
   --target <dir>      Diretório de destino (instalação por projeto)
   --global, -g        Instalação no ambiente global do usuário (~/.codex)
   --audit-only        Apenas audita: lista ações e conflitos, sem escrever
+  --on-conflict <a>   Resolve conflitos de Skill/arquivo opcional: abort | keep | backup
+                      (sem a opção, pergunta em terminal interativo; senão aborta)
   --apply             Aceito por compatibilidade; é o comportamento padrão (no-op)
   --no-hook           Não instala o hook de roteamento obrigatório
   --codex-home <dir>  Sobrescreve o diretório ~/.codex
@@ -114,6 +119,15 @@ while [ $# -gt 0 ]; do
             SKILLS_HOME="$2"
             shift 2
             ;;
+        --on-conflict)
+            need_value "$1" $#
+            ON_CONFLICT="$2"; ON_CONFLICT_GIVEN=true
+            shift 2
+            ;;
+        --on-conflict=*)
+            ON_CONFLICT="${1#--on-conflict=}"; ON_CONFLICT_GIVEN=true
+            shift
+            ;;
         --no-hook) NO_HOOK=true; shift ;;
         --audit-only) AUDIT_ONLY=true; shift ;;
         --apply) APPLY=true; shift ;;
@@ -149,6 +163,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+ON_CONFLICT="${ON_CONFLICT,,}"
+case "$ON_CONFLICT" in
+    abort|keep|backup) ;;
+    "") if [ "$ON_CONFLICT_GIVEN" = true ]; then echo "Invalid --on-conflict value: (empty; expected abort, keep or backup)" >&2; usage 1; fi ;;
+    *) echo "Invalid --on-conflict value: $ON_CONFLICT (expected abort, keep or backup)" >&2; usage 1 ;;
+esac
+
 if [ "$APPLY" = true ] && [ "$AUDIT_ONLY" = true ]; then
     echo "--apply e --audit-only são mutuamente exclusivos." >&2
     exit 1
@@ -168,6 +189,9 @@ norm_path() {
     while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
     printf '%s' "$p"
 }
+
+CODEX_HOME="$(norm_path "$CODEX_HOME")"
+BACKUP_DIR="$CODEX_HOME/backups/framework-v5-$(date +%Y%m%d-%H%M%S-%N | cut -b1-21)"
 
 ROLES=(
     "luna_explorer"
@@ -206,6 +230,93 @@ NOTICES=()
 PLAN_OPT_SRC=()
 PLAN_OPT_DEST=()
 OPT_REUSED=0
+REPORT=()
+HINT=false
+KEPT=0
+BK_PATH=()
+BK_REL=()
+BK_HASH=()
+
+# Content fingerprint of a file or tree (links are included by name).
+content_hash() {
+    if [ -d "$1" ]; then
+        (cd "$1" && { find . -type f -print0 | sort -z | xargs -0 -r sha256sum; find . -type l | sort; } | sha256sum)
+    else
+        sha256sum < "$1"
+    fi
+}
+
+# resolve_conflict <dest> <src> <rel-in-backup>: sets RES to keep|backup|abort.
+# Flag wins; else prompt only on a TTY outside --audit-only; else abort.
+resolve_conflict() {
+    local dest="$1" src="$2" ans
+    RES=abort
+    if [ -n "$ON_CONFLICT" ]; then RES="$ON_CONFLICT"
+    elif [ -n "$ALL_CHOICE" ]; then RES="$ALL_CHOICE"
+    elif [ "$AUDIT_ONLY" = false ] && [ -t 0 ] && [ -t 1 ]; then
+        while :; do
+            echo "Conflict: $dest"
+            printf '[k] keep existing  [b] replace with backup  [d] show diff  [a] abort   (K/B = apply to all remaining)\n> '
+            read -r ans || { echo; RES=abort; ALL_CHOICE=abort; break; }
+            case "$ans" in
+                k) RES=keep; break ;;
+                b) RES=backup; break ;;
+                K) RES=keep; ALL_CHOICE=keep; break ;;
+                B) RES=backup; ALL_CHOICE=backup; break ;;
+                a) RES=abort; ALL_CHOICE=abort; break ;;
+                d)
+                    if ! command -v diff >/dev/null 2>&1; then echo "diff is not available on this system."
+                    elif [ -d "$dest" ]; then diff -ru -- "$dest" "$src" || true
+                    else diff -u -- "$dest" "$src" || true; fi
+                    ;;
+                *) echo "Invalid choice." ;;
+            esac
+        done
+    fi
+    case "$RES" in
+        abort) if [ "$ON_CONFLICT" != abort ] && [ "$AUDIT_ONLY" = false ]; then HINT=true; fi ;;
+        keep) KEPT=$((KEPT + 1)); REPORT+=("Kept (differs from v5): $dest") ;;
+        backup)
+            BK_PATH+=("$dest"); BK_REL+=("$3"); BK_HASH+=("$(content_hash "$dest")")
+            REPORT+=("Replace (backup to $BACKUP_DIR/$3): $dest")
+            ;;
+    esac
+}
+
+# Create the backup root (and refuse an unsafe one) before any write.
+prepare_backup_dir() {
+    [ "${#BK_PATH[@]}" -gt 0 ] || return 0
+    if [ "$CODEX_HOME" = "/" ] || ! mkdir -p "$BACKUP_DIR/replaced"; then
+        echo "Cannot create backup directory (nothing was changed): $BACKUP_DIR" >&2
+        exit 1
+    fi
+}
+
+# Re-check every to-be-replaced item before any write.
+verify_backups() {
+    local i
+    for i in "${!BK_PATH[@]}"; do
+        if [ -L "${BK_PATH[$i]}" ] || [ ! -e "${BK_PATH[$i]}" ] || [ "$(content_hash "${BK_PATH[$i]}")" != "${BK_HASH[$i]}" ] \
+            || [ -e "$BACKUP_DIR/${BK_REL[$i]}" ]; then
+            echo "Changed after planning; nothing was overwritten: ${BK_PATH[$i]}" >&2
+            exit 1
+        fi
+    done
+}
+
+move_backups() {
+    local i
+    for i in "${!BK_PATH[@]}"; do
+        mkdir -p "$(dirname "$BACKUP_DIR/${BK_REL[$i]}")"
+        mv -- "${BK_PATH[$i]}" "$BACKUP_DIR/${BK_REL[$i]}"
+    done
+}
+
+summary_lines() {
+    echo "Kept (differs from v5): $KEPT item(s)."
+    echo "Replaced with backup: ${#BK_PATH[@]} item(s)."
+    if [ "${#BK_PATH[@]}" -gt 0 ]; then echo "Backup location: $BACKUP_DIR"; fi
+}
 
 check_chain_for_symlinks() {
     local cur="$1" parent
@@ -247,7 +358,8 @@ plan_optional() {
         CONFLICTS+=("Optional package missing or link: $src_root")
         return 0
     fi
-    while IFS= read -r -d '' src_file; do
+    # fd 3: keeps stdin free so resolve_conflict can detect a TTY and read answers
+    while IFS= read -r -d '' -u 3 src_file; do
         if [ -L "$src_file" ]; then
             CONFLICTS+=("Optional package link: $src_file")
             continue
@@ -259,14 +371,20 @@ plan_optional() {
         elif [ -e "$dest" ]; then
             if [ -f "$dest" ] && cmp -s "$src_file" "$dest"; then
                 OPT_REUSED=$((OPT_REUSED + 1))
+            elif [ -f "$dest" ]; then
+                resolve_conflict "$dest" "$src_file" "replaced/optional/${dest#/}"
+                case "$RES" in
+                    abort) CONFLICTS+=("Optional package conflict: $dest") ;;
+                    backup) PLAN_OPT_SRC+=("$src_file"); PLAN_OPT_DEST+=("$dest") ;;
+                esac
             else
-                CONFLICTS+=("Optional package conflict: $dest")
+                CONFLICTS+=("Optional package conflict (not a regular file): $dest")
             fi
         else
             PLAN_OPT_SRC+=("$src_file")
             PLAN_OPT_DEST+=("$dest")
         fi
-    done < <(find "$src_root" \( -type f -o -type l \) -print0 | sort -z)
+    done 3< <(find "$src_root" \( -type f -o -type l \) -print0 | sort -z)
 }
 
 # Exclusive create: noclobber makes the redirection fail if dest appeared meanwhile.
@@ -292,7 +410,13 @@ finish_plan() {
         echo "" >&2
         echo "Conflicts detected; no files were changed:" >&2
         for c in "${CONFLICTS[@]}"; do echo "- $c" >&2; done
+        if [ "$HINT" = true ]; then
+            echo "To resolve: rerun in an interactive terminal, or pass --on-conflict=keep|backup." >&2
+        fi
         exit 1
+    fi
+    if [ "${#REPORT[@]}" -gt 0 ]; then
+        for c in "${REPORT[@]}"; do echo "$c"; done
     fi
     if [ "${#NOTICES[@]}" -gt 0 ]; then
         for c in "${NOTICES[@]}"; do echo "NOTE: $c"; done
@@ -363,9 +487,13 @@ if [ "$IS_PROJECT" = true ]; then
     else
         new_agents="$(build_agents /dev/null)"
     fi
+    prepare_backup_dir
+    verify_backups
     printf '%s\n' "$new_agents" > "$agents_file"
+    move_backups
     [ "${#OPTIONAL_SPECS[@]}" -gt 0 ] && apply_optional
     printf '\nCodex Framework v5 installed for project: %s\n' "$TARGET"
+    summary_lines
     exit 0
 fi
 
@@ -446,8 +574,14 @@ for name in "${CURRENT_SKILLS[@]}"; do
     elif [ -e "$dest_skill" ]; then
         if [ -d "$dest_skill" ] && same_tree "$src_skill" "$dest_skill"; then
             FINDINGS+=("Skill v5 identical: reuse: $dest_skill")
+        elif [ -d "$dest_skill" ]; then
+            resolve_conflict "$dest_skill" "$src_skill" "replaced/skills/$name"
+            case "$RES" in
+                abort) CONFLICTS+=("Skill conflict (content differs from v5): $dest_skill") ;;
+                backup) SKILL_INSTALL+=("$name") ;;
+            esac
         else
-            CONFLICTS+=("Skill conflict (content differs from v5; merge manually): $dest_skill")
+            CONFLICTS+=("Skill conflict (not a directory): $dest_skill")
         fi
     else
         SKILL_INSTALL+=("$name")
@@ -617,8 +751,9 @@ NEW_CONFIG="$(
 )"
 
 # ---- Apply ----
-timestamp="$(date +%Y%m%d-%H%M%S-%N | cut -b1-21)"
-backup_dir="$CODEX_HOME/backups/framework-v5-$timestamp"
+backup_dir="$BACKUP_DIR"
+prepare_backup_dir
+verify_backups
 mkdir -p "$backup_dir/codex" "$SKILLS_HOME" "$standalone_dir" "$layer_dir" "$CODEX_HOME/hooks"
 
 backup_file() {
@@ -659,6 +794,7 @@ done
 
 printf '%s\n' "$NEW_CONFIG" > "$config_file"
 
+move_backups
 # Move proven framework legacy Skills to backup
 if [ "${#LEGACY_MOVE_PATH[@]}" -gt 0 ]; then
     for i in "${!LEGACY_MOVE_PATH[@]}"; do
@@ -692,6 +828,7 @@ fi
 
 printf '\nCodex Global Framework v5 installed.\n'
 echo "Backup: $backup_dir"
+summary_lines
 if [ -f "$override_file" ] && [ -s "$override_file" ]; then
     echo "WARNING: AGENTS.override.md shadows the global AGENTS.md."
 fi

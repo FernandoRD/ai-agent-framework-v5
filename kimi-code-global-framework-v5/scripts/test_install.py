@@ -20,6 +20,7 @@ SPECS = [
 
 
 def run(*args, **kwargs):
+    kwargs.setdefault('stdin', subprocess.DEVNULL)
     return subprocess.run(['bash', str(SCRIPT), *args], capture_output=True, text=True, **kwargs)
 
 
@@ -84,7 +85,7 @@ class InstallerTests(unittest.TestCase):
             def run(*extra):
                 return subprocess.run(
                     ['bash', str(SCRIPT), '--target', str(target), *extra],
-                    capture_output=True, text=True)
+                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
             self.assertEqual(run().returncode, 0)
             self.assertFalse(target.exists(), 'Audit must not create the target')
@@ -299,6 +300,323 @@ class InstallerTests(unittest.TestCase):
             res = subprocess.run(['fish', str(fish_script), str(target), '--apply'], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0)
             self.assertTrue(target.exists())
+
+
+class ConflictResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.target = Path(self._tmp.name) / 'project'
+        self.assertEqual(run('--target', str(self.target), '--apply', stdin=subprocess.DEVNULL).returncode, 0)
+        sources = sorted(p for p in PAYLOAD.rglob('*') if p.is_file())
+        self.src = sources[0]
+        self.conflict = self.target / self.src.relative_to(PAYLOAD)
+        self.other = self.target / sources[1].relative_to(PAYLOAD)
+        self.conflict.write_text('user content', encoding='utf-8')
+        self.other.unlink()
+
+    def go(self, *extra, **kw):
+        return run('--target', str(self.target), *extra, **kw)
+
+    def baks(self):
+        return list(self.conflict.parent.glob(self.conflict.name + '.bak-*'))
+
+    def test_default_conflict_aborts_with_hint(self):
+        res = self.go('--apply')
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('Conflito (conteúdo diferente)', res.stdout)
+        self.assertIn('--on-conflict', res.stdout)
+        self.assertFalse(self.other.exists())
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+
+    def test_audit_without_flag_fails_with_hint(self):
+        res = self.go()
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('--on-conflict', res.stdout)
+
+    def test_keep(self):
+        res = self.go('--on-conflict=keep', '--apply')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('MANTER (conflito; existente preservado)', res.stdout)
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+        self.assertTrue(self.other.exists())
+        self.assertEqual(self.baks(), [])
+
+    def test_backup(self):
+        res = self.go('--on-conflict=backup', '--apply')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.conflict.read_bytes(), self.src.read_bytes())
+        baks = self.baks()
+        self.assertEqual(len(baks), 1)
+        self.assertEqual(baks[0].read_text(encoding='utf-8'), 'user content')
+        self.assertIn(f'Backup: {baks[0]}', res.stdout)
+        self.assertTrue(self.other.exists())
+
+    def test_backup_name_collision_gets_suffix(self):
+        self.assertEqual(self.go('--on-conflict', 'backup', '--apply').returncode, 0)
+        self.conflict.write_text('second', encoding='utf-8')
+        self.assertEqual(self.go('--on-conflict', 'backup', '--apply').returncode, 0)
+        contents = sorted(p.read_text(encoding='utf-8') for p in self.baks())
+        self.assertEqual(contents, ['second', 'user content'])
+
+    def test_audit_with_backup_writes_nothing(self):
+        res = self.go('--on-conflict', 'backup')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('SUBSTITUIR (backup em', res.stdout)
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+        self.assertFalse(self.other.exists())
+        self.assertEqual(self.baks(), [])
+
+    def test_invalid_value_is_usage_error(self):
+        for args in (('--on-conflict=nope',), ('--on-conflict', 'nope'), ('--on-conflict',)):
+            res = self.go('--apply', *args)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertFalse(self.other.exists())
+            self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+
+    def test_symlink_destination_is_never_resolved(self):
+        victim = Path(self._tmp.name) / 'victim.txt'
+        victim.write_text('precious', encoding='utf-8')
+        self.conflict.unlink()
+        self.conflict.symlink_to(victim)
+        for mode in ('keep', 'backup'):
+            res = self.go(f'--on-conflict={mode}', '--apply')
+            self.assertEqual(res.returncode, 1)
+            self.assertTrue(self.conflict.is_symlink())
+            self.assertEqual(victim.read_text(encoding='utf-8'), 'precious')
+            self.assertFalse(self.other.exists())
+
+    def pty_run(self, answers):
+        try:
+            import pty
+            import select
+        except ImportError:
+            self.skipTest('pty unavailable')
+        try:
+            master, slave = pty.openpty()
+        except OSError:
+            self.skipTest('pty unavailable')
+        proc = subprocess.Popen(['bash', str(SCRIPT), '--target', str(self.target), '--apply'],
+                                stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+        os.close(slave)
+        out = b''
+        pending = list(answers)
+        while True:
+            ready, _, _ = select.select([master], [], [], 15)
+            if not ready:
+                proc.kill()
+                self.fail('timeout; output so far: ' + out.decode(errors='replace'))
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+            if out.rstrip().endswith(b'>') and pending:
+                os.write(master, pending.pop(0).encode())
+        os.close(master)
+        return proc.wait(), out.decode(errors='replace')
+
+    def test_interactive_backup(self):
+        rc, out = self.pty_run(['b\n'])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.conflict.read_bytes(), self.src.read_bytes())
+        self.assertEqual(len(self.baks()), 1)
+
+    def test_interactive_abort(self):
+        rc, out = self.pty_run(['a\n'])
+        self.assertEqual(rc, 1, out)
+        self.assertFalse(self.other.exists())
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+
+    def test_interactive_diff_then_keep(self):
+        rc, out = self.pty_run(['d\n', 'm\n'])
+        self.assertEqual(rc, 0, out)
+        self.assertIn('user content', out)
+        self.assertIn('+++', out)
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+        self.assertTrue(self.other.exists())
+
+    def make_conflict2(self):
+        src2 = sorted(p for p in PAYLOAD.rglob('*') if p.is_file())[2]
+        c2 = self.target / src2.relative_to(PAYLOAD)
+        c2.write_text('user two', encoding='utf-8')
+        return src2, c2
+
+    def test_audit_with_keep(self):
+        res = self.go('--on-conflict=keep')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('MANTER', res.stdout)
+        self.assertFalse(self.other.exists())
+
+    def test_case_insensitive_and_error_text(self):
+        self.assertEqual(self.go('--on-conflict=KEEP').returncode, 0)
+        res = self.go('--on-conflict=nope')
+        self.assertIn("valor inválido para --on-conflict: 'nope'", res.stderr)
+
+    def test_directory_destination_refused_with_backup(self):
+        self.conflict.unlink()
+        self.conflict.mkdir()
+        res = self.go('--on-conflict=backup', '--apply')
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('Conflito, preservar e mesclar manualmente', res.stdout)
+        self.assertFalse(self.other.exists())
+
+    def test_symlinked_parent_refused_with_backup(self):
+        parent = self.conflict.parent
+        if parent == self.target:
+            self.skipTest('conflict file sits in the target root')
+        moved = Path(self._tmp.name) / 'moved'
+        parent.rename(moved)
+        parent.symlink_to(moved)
+        res = self.go('--on-conflict=backup', '--apply')
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('Link no destino', res.stdout)
+        self.assertEqual((moved / self.conflict.name).read_text(encoding='utf-8'), 'user content')
+        self.assertEqual(list(moved.glob('*.bak-*')), [])
+
+    def test_static_ps1_never_assigns_param_variable(self):
+        import re
+        text = SCRIPT.with_name('install.ps1').read_text(encoding='utf-8')
+        self.assertIsNone(re.search(r'\$OnConflict\s*=', text, re.IGNORECASE))
+
+    def test_apply_time_hash_mismatch(self):
+        src2, c2 = self.make_conflict2()
+        real = shutil.which('sha256sum')
+        if not real:
+            self.skipTest('sha256sum unavailable')
+        fake = Path(self._tmp.name) / 'fakebin'
+        fake.mkdir()
+        counter = fake / 'count'
+        (fake / 'sha256sum').write_text(
+            '#!/bin/sh\n'
+            f'n=$(cat "{counter}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "{counter}"\n'
+            '[ "$n" -eq 4 ] && echo changed >> "$2"\n'
+            f'exec "{real}" "$@"\n')
+        (fake / 'sha256sum').chmod(0o755)
+        env = dict(os.environ, PATH=f'{fake}:{os.environ["PATH"]}')
+        res = self.go('--on-conflict=backup', '--apply', env=env)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('mudou após a auditoria', res.stderr)
+        self.assertNotIn('nada foi sobrescrito', res.stderr)
+        self.assertIn('Backup:', res.stderr)
+        both = [self.conflict, c2]
+        changed = [p for p in both if 'changed' in p.read_text(encoding='utf-8', errors='replace')]
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(len([p for p in both if p.read_bytes() in (self.src.read_bytes(), src2.read_bytes())]), 1)
+
+    def test_interactive_M_applies_to_all(self):
+        _, c2 = self.make_conflict2()
+        rc, out = self.pty_run(['M\n'])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count('[a] abortar'), 1)
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+        self.assertEqual(c2.read_text(encoding='utf-8'), 'user two')
+
+    def test_interactive_B_applies_to_all(self):
+        _, c2 = self.make_conflict2()
+        rc, out = self.pty_run(['B\n'])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.baks()), 1)
+        self.assertEqual(len(list(c2.parent.glob(c2.name + '.bak-*'))), 1)
+
+    def test_interactive_abort_stops_prompting(self):
+        self.make_conflict2()
+        rc, out = self.pty_run(['a\n'])
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out.count('[a] abortar'), 1)
+        self.assertNotIn('terminal interativo', out)
+        self.assertFalse(self.other.exists())
+
+    def test_interactive_eof_aborts(self):
+        rc, out = self.pty_run(['\x04'])
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+        self.assertFalse(self.other.exists())
+
+    def test_interactive_invalid_answer_reprompts(self):
+        rc, out = self.pty_run(['x\n', ' m \n'])
+        self.assertEqual(rc, 0, out)
+        self.assertIn('Opção inválida.', out)
+        self.assertEqual(out.count('[a] abortar'), 2)
+
+
+@unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+class PowerShellConflictTests(unittest.TestCase):
+    PS1 = SCRIPT.with_name('install.ps1')
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.target = Path(self._tmp.name) / 'project'
+
+    def ps(self, *extra):
+        return subprocess.run(
+            ['pwsh', '-NoProfile', '-File', str(self.PS1), '-Target', str(self.target), *extra],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def with_conflict(self):
+        self.assertEqual(self.ps('-Apply').returncode, 0)
+        sources = sorted(p for p in PAYLOAD.rglob('*') if p.is_file())
+        self.src = sources[0]
+        self.conflict = self.target / self.src.relative_to(PAYLOAD)
+        self.other = self.target / sources[1].relative_to(PAYLOAD)
+        self.conflict.write_text('user content', encoding='utf-8')
+        self.other.unlink()
+
+    def baks(self):
+        return list(self.conflict.parent.glob(self.conflict.name + '.bak-*'))
+
+    def test_audit_then_apply(self):
+        self.assertEqual(self.ps().returncode, 0)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.ps('-Apply').returncode, 0)
+
+    def test_default_conflict_aborts_with_hint(self):
+        self.with_conflict()
+        res = self.ps('-Apply')
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('Conflito (conteúdo diferente)', res.stdout)
+        self.assertIn('-OnConflict', res.stdout)
+        self.assertFalse(self.other.exists())
+
+    def test_keep(self):
+        self.with_conflict()
+        res = self.ps('-OnConflict', 'keep', '-Apply')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.conflict.read_text(encoding='utf-8'), 'user content')
+        self.assertTrue(self.other.exists())
+
+    def test_backup_and_audit(self):
+        self.with_conflict()
+        res = self.ps('-OnConflict', 'backup')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.baks(), [])
+        self.assertFalse(self.other.exists())
+        res = self.ps('-OnConflict', 'backup', '-Apply')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.conflict.read_bytes(), self.src.read_bytes())
+        baks = self.baks()
+        self.assertEqual(len(baks), 1)
+        self.assertEqual(baks[0].read_text(encoding='utf-8'), 'user content')
+
+    def test_invalid_value_rejected(self):
+        self.with_conflict()
+        res = self.ps('-OnConflict', 'nope', '-Apply')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertFalse(self.other.exists())
+
+    def test_symlink_destination_refused(self):
+        self.with_conflict()
+        victim = Path(self._tmp.name) / 'victim.txt'
+        victim.write_text('precious', encoding='utf-8')
+        self.conflict.unlink()
+        self.conflict.symlink_to(victim)
+        res = self.ps('-OnConflict', 'backup', '-Apply')
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(victim.read_text(encoding='utf-8'), 'precious')
+        self.assertFalse(self.other.exists())
 
 
 if __name__ == '__main__':

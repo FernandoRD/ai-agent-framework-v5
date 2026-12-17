@@ -60,6 +60,9 @@ param(
     [switch]$AuditOnly,
     [switch]$Apply,
 
+    [ValidateSet("abort", "keep", "backup")]
+    [string]$OnConflict,
+
     [Alias("with-zabbix-specialist")]
     [switch]$WithZabbixSpecialist,
 
@@ -115,6 +118,8 @@ Opções gerais:
   -Target <dir>       Diretório de destino (instalação por projeto)
   -Global, -g         Instalação no ambiente global do usuário (~/.codex)
   -AuditOnly          Apenas audita: lista ações e conflitos, sem escrever
+  -OnConflict <a>     Resolve conflitos de Skill/arquivo opcional: abort | keep | backup
+                      (sem a opção, pergunta em terminal interativo; senão aborta)
   -Apply              Aceito por compatibilidade; aplicar é o padrão (no-op)
   -NoHook             Não instala o hook de roteamento obrigatório
   -CodexHome <dir>    Sobrescreve o diretório ~/.codex
@@ -177,7 +182,11 @@ function Get-OptionalInstallPlan([string]$Source, [string]$Destination) {
                 $existing = Get-Item -LiteralPath $target -Force
                 if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Optional package destination contains a link or symlink: $target" }
                 if ($existing.PSIsContainer) { throw "Optional package conflict (expected file): $target" }
-                if ($existing.Length -ne $item.Length -or (Get-FileHash -LiteralPath $existing.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash) { throw "Optional package conflict: $target" }
+                if ($existing.Length -ne $item.Length -or (Get-FileHash -LiteralPath $existing.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash) {
+                    $res = Resolve-Conflict $target $item.FullName ("replaced\optional\" + $target.TrimStart('\', '/').Replace(':', ''))
+                    if ($res -eq "abort") { $script:hint = $true; throw "Optional package conflict: $target" }
+                    if ($res -eq "backup") { $plan += [pscustomobject]@{ Source = $item.FullName; Destination = $target } }
+                }
                 continue
             }
             $plan += [pscustomobject]@{ Source = $item.FullName; Destination = $target }
@@ -231,8 +240,120 @@ if ($Apply -and $AuditOnly) { throw "-Apply and -AuditOnly are mutually exclusiv
 $conflicts = [System.Collections.Generic.List[string]]::new()
 $notices = [System.Collections.Generic.List[string]]::new()
 
+$report = [System.Collections.Generic.List[string]]::new()
+$script:hint = $false
+$script:kept = 0
+$script:allChoice = $null
+$backupItems = [System.Collections.Generic.List[object]]::new()
+
+$script:backupDir = $null
+# Lazy so project mode only depends on a valid CODEX_HOME when a backup is actually needed.
+function Get-BackupDir {
+    if (-not $script:backupDir) {
+        $home2 = if ($CodexHome) { $CodexHome } elseif ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $homeFullPath ".codex" }
+        $script:backupDir = Join-Path (Resolve-UserPath $home2) ("backups\framework-v5-" + (Get-Date -Format "yyyyMMdd-HHmmss-fff"))
+    }
+    return $script:backupDir
+}
+
+function Initialize-BackupDir {
+    if ($backupItems.Count -eq 0) { return }
+    $bd = Get-BackupDir
+    $homeDir2 = Split-Path -Parent (Split-Path -Parent $bd)
+    if ($homeDir2 -eq [IO.Path]::GetPathRoot($bd) -or -not $homeDir2) { throw "Refusing unsafe backup path: $bd" }
+    try { New-Item -ItemType Directory -Force -Path (Join-Path $bd "replaced") | Out-Null }
+    catch { throw "Cannot create backup directory (nothing was changed): $bd" }
+}
+
+function Get-ContentHash([string]$Path) {
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        $map = Get-TreeMap $Path
+        if ($null -eq $map) { return "<link>" }
+        return (($map.Keys | Sort-Object -CaseSensitive | ForEach-Object { "$_=$($map[$_])" }) -join "`n")
+    }
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+# Returns keep|backup|abort. Flag wins; else prompt only on a TTY outside -AuditOnly; else abort.
+function Resolve-Conflict([string]$Dest, [string]$Src, [string]$Rel) {
+    $res = "abort"
+    if ($OnConflict) { $res = $OnConflict }
+    elseif ($script:allChoice) { $res = $script:allChoice }
+    elseif (-not $AuditOnly -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+        while ($true) {
+            Write-Host "Conflict: $Dest"
+            Write-Host "[k] keep existing  [b] replace with backup  [d] show diff  [a] abort   (K/B = apply to all remaining)"
+            $ans = [Console]::In.ReadLine()
+            if ($null -eq $ans) { $res = "abort"; $script:allChoice = "abort"; break }
+            if ($ans -ceq "k") { $res = "keep"; break }
+            if ($ans -ceq "b") { $res = "backup"; break }
+            if ($ans -ceq "K") { $res = "keep"; $script:allChoice = "keep"; break }
+            if ($ans -ceq "B") { $res = "backup"; $script:allChoice = "backup"; break }
+            if ($ans -ceq "a") { $res = "abort"; $script:allChoice = "abort"; break }
+            if ($ans -ceq "d") {
+                try {
+                    if (Get-Command git -ErrorAction SilentlyContinue) { & git diff --no-index -- $Dest $Src 2>&1 | Out-Host }
+                    elseif (Test-Path -LiteralPath $Dest -PathType Container) {
+                        $ma = Get-TreeMap $Dest; $mb = Get-TreeMap $Src
+                        if ($null -eq $ma -or $null -eq $mb) { Write-Host "Cannot compare trees that contain links." }
+                        else {
+                            foreach ($k in (@($ma.Keys) + @($mb.Keys) | Sort-Object -Unique -CaseSensitive)) {
+                                if (-not $mb.ContainsKey($k)) { Write-Host "only in existing: $k" }
+                                elseif (-not $ma.ContainsKey($k)) { Write-Host "only in v5: $k" }
+                                elseif ($ma[$k] -ne $mb[$k]) { Write-Host "differs: $k" }
+                            }
+                        }
+                    }
+                    else { Compare-Object @(Get-Content -LiteralPath $Dest) @(Get-Content -LiteralPath $Src) | Out-Host }
+                } catch { Write-Host "Could not show diff: $($_.Exception.Message)" }
+                continue
+            }
+            Write-Host "Invalid choice."
+        }
+    }
+    if ($res -eq "abort" -and $OnConflict -ne "abort" -and -not $AuditOnly) { $script:hint = $true }
+    if ($res -eq "keep") { $script:kept++; $report.Add("Kept (differs from v5): $Dest") }
+    elseif ($res -eq "backup") {
+        # Move-Item of a directory across volumes fails on PS 5.1 mid-apply, so refuse while planning.
+        # (Legacy user-skills moves keep their existing behavior.)
+        $bd = Get-BackupDir
+        if ([IO.Path]::GetPathRoot((Resolve-UserPath $Dest)) -ne [IO.Path]::GetPathRoot($bd)) {
+            throw "Cannot back up across volumes (backup dir is on another volume; use -OnConflict keep or a CodexHome on the same volume): $Dest"
+        }
+        $backupItems.Add([pscustomobject]@{ Path = $Dest; Rel = $Rel; Hash = (Get-ContentHash $Dest) })
+        $report.Add("Replace (backup to $(Join-Path $bd $Rel)): $Dest")
+    }
+    return $res
+}
+
+# Re-check every to-be-replaced item before any write.
+function Assert-BackupsUnchanged {
+    foreach ($b in $backupItems) {
+        if (-not (Test-Path -LiteralPath $b.Path) -or (Test-Link $b.Path) -or (Test-Path -LiteralPath (Join-Path $backupDir $b.Rel)) -or (Get-ContentHash $b.Path) -ne $b.Hash) {
+            throw "Changed after planning; nothing was overwritten: $($b.Path)"
+        }
+    }
+}
+function Move-BackupItems {
+    foreach ($b in $backupItems) {
+        $d = Join-Path $backupDir $b.Rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null
+        Move-Item -LiteralPath $b.Path -Destination $d
+    }
+}
+function Write-ConflictSummary {
+    Write-Host "Kept (differs from v5): $($script:kept) item(s)."
+    Write-Host "Replaced with backup: $($backupItems.Count) item(s)."
+    if ($backupItems.Count) { Write-Host "Backup location: $backupDir" }
+}
+
 function Complete-Plan {
-    if ($conflicts.Count) { throw ("Conflicts detected; no files were changed:`n- " + ($conflicts -join "`n- ")) }
+    if ($conflicts.Count) {
+        $msg = "Conflicts detected; no files were changed:`n- " + ($conflicts -join "`n- ")
+        if ($script:hint) { $msg += "`nTo resolve: rerun in an interactive terminal, or pass -OnConflict keep|backup." }
+        throw $msg
+    }
+    foreach ($line in $report) { Write-Host $line }
     foreach ($note in $notices) { Write-Host "NOTE: $note" }
 }
 
@@ -251,7 +372,7 @@ function Test-Link([string]$Path) {
 }
 
 function Get-TreeMap([string]$Root) {
-    $map = @{}
+    $map = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $base = $Root.TrimEnd('\', '/').Length + 1
     foreach ($item in @(Get-ChildItem -LiteralPath $Root -Recurse -Force)) {
         if (Test-Link $item.FullName) { return $null }
@@ -346,12 +467,16 @@ if ($isProject) {
         Write-Host "Audit-only mode: no files changed."
         exit 0
     }
+    Initialize-BackupDir
+    Assert-BackupsUnchanged
     [IO.File]::WriteAllText($agentsFile, (Get-NewAgentsContent $agentsFile "`n"), [System.Text.Encoding]::UTF8)
+    Move-BackupItems
     if ($optionalPlan.Count -gt 0) {
         Install-OptionalPlan $optionalPlan
         Write-Host "Optional Specialist installed: $($optionalPlan.Count) file(s)."
     }
     Write-Host "`nCodex Framework v5 installed for project: $targetPath"
+    Write-ConflictSummary
     exit 0
 }
 
@@ -479,7 +604,11 @@ foreach ($name in $currentSkills) {
     elseif (Test-Path -LiteralPath $dest) {
         if ((Test-Path -LiteralPath $dest -PathType Container) -and (Test-SameTree $src $dest)) {
             $skillFindings.Add([pscustomobject]@{ Category = "Skill v5"; Path = $dest; Action = "identical: reuse" })
-        } else { $conflicts.Add("Skill conflict (content differs from v5; merge manually): $dest") }
+        } elseif (Test-Path -LiteralPath $dest -PathType Container) {
+            $res = Resolve-Conflict $dest $src "replaced\skills\$name"
+            if ($res -eq "abort") { $conflicts.Add("Skill conflict (content differs from v5): $dest"); $script:hint = $true }
+            elseif ($res -eq "backup") { $skillsToInstall.Add($name) }
+        } else { $conflicts.Add("Skill conflict (not a directory): $dest") }
     } else {
         $skillsToInstall.Add($name)
         $skillFindings.Add([pscustomobject]@{ Category = "Skill v5"; Path = $dest; Action = "install" })
@@ -536,8 +665,9 @@ $config += ($registration -join "`r`n") + "`r`n"
 $newAgents = Get-NewAgentsContent $agentsFile "`r`n"
 
 # ---- Apply ----
-$timestamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
-$backupDir = Join-Path $fullCodexHome "backups\framework-v5-$timestamp"
+$backupDir = Get-BackupDir
+Initialize-BackupDir
+Assert-BackupsUnchanged
 New-Item -ItemType Directory -Force -Path $fullCodexHome, $fullSkillsHome, $standaloneDir, $layerDir, (Join-Path $fullCodexHome "hooks"), $backupDir | Out-Null
 function Backup-Path([string]$Source, [string]$RelativeDestination) {
     if (Test-Path -LiteralPath $Source) {
@@ -569,6 +699,7 @@ foreach ($role in $roles.Keys) {
 
 [IO.File]::WriteAllText($configFile, $config, [Text.UTF8Encoding]::new($false))
 
+Move-BackupItems
 # Move only proven framework legacy Skills.
 foreach ($move in $legacyMoves) {
     $destination = Join-Path $backupDir $move.Backup
@@ -595,6 +726,7 @@ if (-not $NoHook) {
 Write-Host ""
 Write-Host "Codex Global Framework v5 installed."
 Write-Host "Backup: $backupDir"
+Write-ConflictSummary
 if ((Test-Path $overrideFile) -and (Get-Item $overrideFile).Length -gt 0) { Write-Warning "AGENTS.override.md is non-empty and shadows global AGENTS.md; review it manually." }
 Write-Host "Run: $PSScriptRoot\diagnose.ps1"
 if (-not $NoHook) { Write-Host "Restart Codex, open /hooks, and trust the updated hook if requested." }

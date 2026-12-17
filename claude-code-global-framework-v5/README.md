@@ -98,13 +98,19 @@ No Windows (PowerShell):
 .\scripts\install.ps1 -Global -Apply
 ```
 
-Sem `--apply`, o instalador apenas audita. Com `--apply`, cria arquivos novos e preserva idênticos sem sobrescrever arquivos com conflito.
+Sem `--apply`, o instalador apenas audita. Com `--apply`, cria arquivos novos e preserva idênticos.
+
+Conflito resolvível (arquivo existente com conteúdo diferente) aborta por padrão, sem gravar nada. Escolha a resolução com `--on-conflict=keep` (mantém o arquivo existente e instala o restante) ou `--on-conflict=backup` (renomeia o existente para `<arquivo>.bak-<AAAAmmddHHMMSS>` e só então cria o arquivo v5; no PowerShell, `-OnConflict keep|backup`). Com `--apply` em terminal interativo e sem a opção, o instalador pergunta por conflito (`[m]`, `[b]`, `[d]` mostrar diff, `[a]`; `M`/`B` aplicam a todos). Links simbólicos e destinos não regulares continuam sempre recusados. Exemplo:
+
+```bash
+./scripts/install.sh --target /caminho/projeto --apply --on-conflict=backup
+```
 
 Resolução do alvo: `~` e `~/...` são expandidos (`~foo` é um nome relativo literal); `.`, `..` e `//` são normalizados lexicalmente, sem seguir links, antes da comparação com o `$HOME`; um alvo que resolve ao `$HOME` é tratado como global (instala em `~/.claude/`). A raiz (`/`, ou a raiz de unidade no PowerShell) é recusada.
 
 **Alvo cujo caminho passa por link simbólico é recusado por desenho**, inclusive o `$HOME` global quando algum componente é link (por exemplo `/home` apontando para `/var/home` em sistemas atômicos). Para contornar, passe o caminho físico já resolvido (`--target "$(cd "$HOME" && pwd -P)"`, ou `-Target` com o caminho real no PowerShell). Não foi observado em macOS (por exemplo `/var` -> `/private/var`); nesse sistema, use o caminho físico do mesmo modo.
 
-Divergências conhecidas entre `install.sh` e `install.ps1`: `install.sh` oferece `--uninstall` e aceita `--target=valor`; `install.ps1` só instala/audita. O `install.ps1` só foi exercitado em `pwsh` no Linux. Os arquivos instalados recebem o modo padrão do sistema (o pacote não contém executáveis).
+Divergências conhecidas entre `install.sh` e `install.ps1`: `install.sh` oferece `--uninstall` e aceita `--target=valor`; `install.ps1` só instala/audita. O `install.ps1` só foi exercitado em `pwsh` no Linux. Os caminhos de conflito do `install.ps1` (`-OnConflict keep`/`backup`, prompt `b`/`a`/`d`/`m`, remoção de espaços e resposta inválida) foram executados em `pwsh` 7.7.1 no Linux; não foram exercitados o Windows PowerShell 5.1, o fallback `Compare-Object` sem git, o EOF no prompt e a restauração após falha na aplicação. Os arquivos instalados recebem o modo padrão do sistema (o pacote não contém executáveis).
 
 ### Especialistas opcionais
 
@@ -141,6 +147,8 @@ Sem as opções, nenhum arquivo de especialista é criado; auditoria e recusa de
 batem com o hash de uma versão anterior registrada em `scripts/legacy-hashes.sha256`.
 Arquivos modificados e arquivos que não pertencem ao pacote são preservados e listados.
 Diretórios que ficarem vazios são removidos. Sem `--apply`, apenas audita e nada é escrito em disco.
+
+Arquivos substituídos com `--on-conflict=backup` ficam idênticos ao pacote e podem ser removidos por `--uninstall`; o `.bak-*` permanece e, se desejado, deve ser restaurado manualmente.
 
 ```bash
 # Auditar e depois remover uma instalação global com todos os especialistas:

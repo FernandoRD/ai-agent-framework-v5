@@ -82,7 +82,11 @@ No Windows (PowerShell):
 .\scripts\install.ps1 -Global -Apply
 ```
 
-Sem `--apply`, o instalador apenas audita. Com `--apply`, ele recusa arquivos existentes diferentes e links simbólicos, sem sobrescrever configurações, e preserva arquivos idênticos. Se a instalação encontrar conflito, compare e mescle manualmente antes de repetir.
+Sem `--apply`, o instalador apenas audita. Com `--apply`, ele preserva arquivos idênticos, sem sobrescrever configurações, e recusa links simbólicos. Conflito resolvível (arquivo existente com conteúdo diferente) aborta por padrão, sem gravar nada. Escolha a resolução com `--on-conflict=keep` (mantém o arquivo existente e instala o restante) ou `--on-conflict=backup` (renomeia o existente para `<arquivo>.bak-<AAAAmmddHHMMSS>` e só então cria o arquivo v5; no PowerShell, `-OnConflict keep|backup`). Com `--apply` em terminal interativo e sem a opção, o instalador pergunta por conflito. Exemplo:
+
+```sh
+./scripts/install.sh --target /caminho/do/projeto --apply --on-conflict=keep
+```
 
 O destino passa por normalização lexical (`.`, `..`, `//`); apenas `~` e `~/...` são expandidos para o HOME. Depois disso, um alvo que resolva para o próprio HOME é tratado como instalação global. Por desenho, o instalador recusa qualquer alvo cujo caminho atravesse um link simbólico. Divergências conhecidas entre `install.sh` e `install.ps1`:
 
